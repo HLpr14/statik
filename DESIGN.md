@@ -1,0 +1,38 @@
+# Design von Statik
+
+## Farben
+
+| Farbe | Wert | Wofür |
+|---|---|---|
+| Schwarz | `#000000` | Grund |
+| Weiß | `#FFFFFF` | Text, Figuren, steigende Fläche |
+| Grau | `#A1A1A8`, `#5A5A60` | Nebentext, letztes Mal |
+| Krangelb | `#FFC21A` | nur Sekunden über dem letzten Mal, Startknöpfe, App-Symbol |
+| Rot | `#FF453A` | nur Schmerzen |
+
+Wer sich nicht überbietet, bekommt einen weißen Balken. In der unteren Leiste gibt es weder Gelb noch Rot.
+
+## Bildschirme
+
+- **Heute:** Zeitachse des Tages mit Figuren auf einer eigenen Glaskarte. Gestartet wird mit dem runden Play-Knopf auf der Karte, oben neben „Aufwärmen“.
+- **Plan:** die Woche auf einen Blick, Tippen öffnet den Tag als Blatt von unten.
+- **Pfade:** gestapelte Bausteine je Skill, die Figur erscheint erst beim Antippen.
+- **Training:** eigenes Fenster, das aus der Tageskarte herauswächst. Keine Leiste. Ausgang ist der Knopf unten, in der Pause ist er gesperrt. Fehlen Sätze, fragt die App einmal nach. Sonst endet das Training nur über „Schmerzen“.
+- **Halten:** Eine weiße Fläche steigt mit der Zeit, oben abgerundet, ab dem letzten Mal gelb. Figur und Zahl kehren sich um, wo die Fläche sie kreuzt. Tippen stoppt überall. Am Ziel springt nichts.
+- **Schmerzen:** Im Ergebnis macht Tippen aus dem Knopf einen Schieber, erst Wischen nach rechts bricht das Training ab. Oben im Trainingsfenster steht derselbe Knopf für Schmerzen beim Aufwärmen, in der Pause oder nach dem letzten Satz, dort mit der Frage, wobei es wehtut.
+
+## Glas
+
+- Steigende Fläche: dezent und **ohne sichtbare Kante**, nur leichte Unschärfe am oberen Rand und weicher Lichtschein.
+- Untere Leiste: Die Markierung lässt sich ziehen, hebt sich als Lupe ab, streckt sich bei Tempo und rastet beim Loslassen ein. Erst dann wechselt die Seite. Unter der Lupe ist alles weiß, daneben grau.
+
+## Figuren
+
+- Flach von der Seite, nichts räumlich.
+- Kontaktpunkte als weißer Ring mit schwarzem Kern.
+- Klimmzugstange: nur der Griffpunkt mit einem grauen Strich nach oben. Planche-Stufen auf Parallettes, Frogstand und Handstand am Boden.
+
+## Ton und Bewegung
+
+- Direkt und mit Fakten, kein Lob, keine Mitteilungen. Nach einer Pause neutral.
+- Bei „Bewegung reduzieren“ kein Zoom und keine Lupe, bei „Transparenz reduzieren“ deckende Flächen.

@@ -1,0 +1,1004 @@
+// Oberfläche von Statik: Plan und Trainings kommen zur Laufzeit, die Regeln aus regeln.js.
+import { tokenSetzen, tokenLoeschen, verbindungPruefen, planLaden, trainingsLaden, trainingSpeichern, warteschlangeSenden, zwischenstand } from "./speicher.js";
+import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, zeile } from "./regeln.js";
+
+const SITZUNG = "statik.sitzung", STUNDEN = 4 * 36e5;
+let plan, trainings, heute, DAY, STEPS = [], T = null;
+const EXIT = () => plan.regeln.abzug_sekunden; /* Sekunden von "raus aus der Übung" bis zum Tippen */
+const PAUSE = () => plan.regeln.satzpause_sekunden;
+const jetzt = () => new Date().toISOString();
+const ortsdatum = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-"); };
+const MONTHS = ["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
+const DAYS = ["Mo","Di","Mi","Do","Fr","Sa","So"], LONG = ["Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag","Sonntag"];
+const datumText = iso => +iso.slice(8) + ". " + MONTHS[+iso.slice(5,7) - 1];
+const langText = iso => LONG[wochentag(iso)] + ", " + datumText(iso);
+const dateOf = (w,d) => new Date(Date.parse(plan.start) + (w * 7 + d) * 864e5);
+const isoOf = (w,d) => plusTage(plan.start, w * 7 + d);
+const isoWeek = date => { const t = new Date(date); t.setUTCDate(t.getUTCDate() + 3 - (t.getUTCDay() + 6) % 7); return 1 + Math.floor((t - Date.UTC(t.getUTCFullYear(),0,1)) / 6048e5); };
+const range = w => { const a = dateOf(w,0), b = dateOf(w,6); return a.getUTCDate() + "." + (a.getUTCMonth() === b.getUTCMonth() ? "" : " " + MONTHS[a.getUTCMonth()]) + " bis " + b.getUTCDate() + ". " + MONTHS[b.getUTCMonth()]; };
+const weekNow = () => Math.floor(tageZwischen(plan.start, heute) / 7);
+const weeks = () => Math.max(8, weekNow() + 1);
+const clampWeek = w => Math.max(0, Math.min(weeks() - 1, w));
+const trainingAm = datum => trainings.find(t => t.datum === datum);
+const merkeTraining = t => { trainings = [...trainings.filter(x => x.datum !== t.datum), t].sort((a,b) => a.datum < b.datum ? -1 : 1); };
+
+/* Schritte */
+const warmStep = s => s.art === "aufwaermen";
+const testStep = s => s.art === "test";
+const art = s => testStep(s) ? "test" : "satz";
+const anzahl = s => testStep(s) ? s.versuche : s.saetze;
+const bester = (s, t) => (t?.saetze || []).filter(x => x.art === "test" && x.skill === s.skill && x.stufe === s.stufe).reduce((a,b) => a && a.sekunden >= b.sekunden ? a : b, null);
+function eintraege(s, t = T){
+  const r = [];
+  for (const x of t?.saetze || []) if (x.uebung === s.name && x.art === art(s)) r[x.nr - 1] = x;
+  if (s.ausTest && !r[0]) { const b = bester(s, t); if (b) r[0] = {...b, vonTest:true}; }
+  return r;
+}
+const results = i => eintraege(STEPS[i]);
+function zielVon(s){
+  if (!s.ausTest) return s.ziel ?? s.ziel_von ?? null;
+  const b = bester(s, T);
+  return b ? startwert(plan, b.sekunden) : null;
+}
+const offen = s => { const r = eintraege(s); let k = 0; while (k < anzahl(s) && r[k]) k++; return k; };
+const voll = s => warmStep(s) || (testStep(s) ? eintraege(s).some(x => x) : offen(s) >= s.saetze);
+const komplett = () => STEPS.every(voll);
+const ersterOffen = () => { const i = STEPS.findIndex(s => !voll(s)); return i < 0 ? STEPS.length : i; };
+const zaehlt = steps => steps.some(s => !warmStep(s));
+const testName = s => s.stufe.replaceAll(" ", "-") + "-Test";
+/* an Trainingstagen stünde der Test sonst unter demselben Namen wie die Sätze danach */
+const titel = (s, steps = STEPS) => testStep(s) && steps.some(x => x.art === "halten") ? testName(s) : s.name;
+const figName = s => testStep(s) ? s.figur ?? "hollow" : s.figur;
+
+/* state */
+let S, ui = {page:"today", sheet:null, back:null, week:0, slide:"", setup:false}, raf = 0, iv = 0, lock = null, schluessel = false, verloren = null, neuStand = false;
+const fresh = () => ({started:false, step:0, set:0, ticks:STEPS.map(s => (s.uebungen || []).map(() => false)), phase:"ready", count:5, t0:0, secs:0, clean:true, raw:0, rest:0, restEnd:0, manual:null, aborted:null, finished:false});
+const stop = () => { cancelAnimationFrame(raf); clearInterval(iv); };
+const done = () => S.step >= STEPS.length;
+/* im Training führt nichts weg: keine Leiste, kein Streak */
+const training = () => S.started && !S.finished;
+const cur = () => STEPS[Math.min(S.step, STEPS.length - 1)];
+const elapsed = () => S.phase === "holding" ? (performance.now() - S.t0) / 1000 : 0;
+const say = t => { document.getElementById("sr").textContent = t; };
+/* laufendes Training überlebt Schließen */
+function persist(){
+  if (!T || !training()) return;
+  try { localStorage.setItem(SITZUNG, JSON.stringify({training:T, step:S.step, set:S.set, ticks:S.ticks, restEnd:S.phase === "rest" ? S.restEnd : 0, raw:S.phase === "result" ? S.raw : null, secs:S.secs, clean:S.clean, schritte:STEPS})); } catch {}
+}
+const abgelaufen = t => !(Date.now() - Date.parse(t?.beginn) <= STUNDEN);
+const forget = () => localStorage.removeItem(SITZUNG);
+const wach = () => navigator.wakeLock?.request("screen").then(x => { lock = x; if (!training()) x.release(); }).catch(() => {});
+const schlaf = () => { lock?.release().catch(() => {}); lock = null; };
+function start(){
+  stop(); S.phase = "countdown"; S.count = 5; render();
+  const end = performance.now() + 5000;
+  iv = setInterval(() => {
+    const left = Math.ceil((end - performance.now()) / 1000);
+    if (left <= 0) { clearInterval(iv); S.phase = "holding"; S.t0 = performance.now(); say("Halten"); render(); loop(); }
+    else if (left !== S.count) { S.count = left; ui.count && ui.count(left); }
+  }, 100);
+}
+function loop(){ ui.tick && ui.tick(elapsed()); raf = requestAnimationFrame(loop); }
+function halt(){
+  if (S.phase !== "holding") return;
+  S.raw = elapsed(); S.secs = Math.max(0, Math.floor(S.raw - EXIT())); S.clean = true; stop(); S.phase = "result"; S.manual = null; say(S.secs + " Sekunden"); render();
+}
+/* erst ab count < 5, damit ein Doppeltipp auf "Satz starten" nicht sofort abbricht */
+function cancel(){ if (S.phase !== "countdown" || S.count >= 5) return; stop(); S.phase = "ready"; render(); }
+/* Eintrag von Hand ist keine Phase: eine laufende Pause läuft darunter weiter */
+function enter(i){ S.manual = i; ui.back = "set" + i; render(); }
+function weiter(){ S.step++; S.set = !done() && !warmStep(cur()) ? offen(cur()) : 0; }
+function eintragen(i, entry){
+  const s = cur(), id = s.name + "/" + art(s) + "/" + (i + 1);
+  const satz = {id, geaendert:jetzt(), uebung:s.name, skill:s.skill ?? null, stufe:s.stufe ?? null, leichter:!!s.leichter, art:art(s), nr:i + 1, ziel:testStep(s) ? null : zielVon(s), ...entry};
+  T.saetze = [...T.saetze.filter(x => x.id !== id), satz];
+}
+/* Speichern darf das Training nie aufhalten */
+function speichern(){
+  T.geaendert = jetzt(); merkeTraining(T); persist();
+  const t = T;
+  const gemeldet = r => {
+    if (schluesselFehler(r.fehler)) schluessel = true; else if (!r.fehler) schluessel = false;
+    if (verloren === t) { verloren = null; zeichneStand(); } else zeigeStand();
+  };
+  try { trainingSpeichern(t).then(gemeldet, () => { verloren = t; zeichneStand(); }); } catch {}
+}
+/* im Training steht der Speicherfehler in der Seite, sie wird dafür neu gezeichnet, nie beim Halten */
+const zeichneStand = () => { if (training() && S.phase !== "countdown" && S.phase !== "holding") render(); else zeigeStand(); };
+function pausieren(){
+  S.phase = "rest"; S.rest = Math.ceil((S.restEnd - Date.now()) / 1000);
+  clearInterval(iv);
+  iv = setInterval(() => {
+    const left = Math.ceil((S.restEnd - Date.now()) / 1000);
+    if (left <= 0) skip(); else if (left !== S.rest) { S.rest = left; ui.rest && ui.rest(left); }
+  }, 200);
+}
+function save(entry){
+  stop();
+  const i = S.manual ?? S.set, step = S.step;
+  eintragen(i, entry); S.manual = null;
+  const next = offen(cur());
+  if (next >= anzahl(cur())) weiter(); else S.set = next;
+  if (komplett()) T.ende = "fertig";
+  speichern();
+  if (abgelaufen(T)) { forget(); schlaf(); laden(); return; }
+  if (done() || warmStep(STEPS[S.step]) && S.step !== step) { S.phase = "ready"; render(); return; } /* keine Pause vor dem Aufwärmen */
+  S.restEnd = Date.now() + PAUSE() * 1000; pausieren(); render();
+}
+function reicht(){
+  weiter();
+  if (done() || warmStep(cur())) skip(); else render(); /* eine laufende Pause läuft bei der nächsten Übung weiter */
+}
+function beenden(ende){
+  stop(); S.finished = true; S.phase = "ready"; S.manual = null; ui.sheet = null;
+  T.ende = ende; if (ende === "fertig") S.step = STEPS.length; speichern(); forget(); schlaf();
+}
+/* die letzte Zeile mit einem Eintrag: alles danach entfällt */
+const letzteZeile = () => Math.max(0, STEPS.findLastIndex(s => !warmStep(s) && eintraege(s).some(x => x && !x.vonTest)));
+/* Schmerzen: eintragen und das ganze Training beenden, ohne Pause */
+function abort(melden){
+  const win = snapshot("win out", view.firstChild, sheetEl);
+  melden();
+  S.step = STEPS.length; beenden("schmerz"); S.aborted = letzteZeile(); say("Training abgebrochen"); render(); win && zoomOut(win);
+}
+const ANDERES = "Etwas anderes";
+function wehSheet(){
+  const wahl = new Map();
+  const dazu = (uebung, x) => wahl.set(uebung, {uebung, skill:x.skill ?? null, stufe:x.stufe ?? null, leichter:!!x.leichter});
+  for (const s of STEPS) if (!warmStep(s) && !wahl.has(s.name)) dazu(s.name, s);
+  for (const x of T.saetze) if (!wahl.has(x.uebung) && x.uebung !== ANDERES) dazu(x.uebung, x);
+  dazu(ANDERES, {});
+  const neueste = T.saetze.reduce((a,b) => a && a.geaendert > b.geaendert ? a : b, null);
+  /* nach einem Satz ist der gemeint, sonst die laufende Übung */
+  const vorwahl = S.phase === "rest" || done() ? neueste?.uebung : warmStep(cur()) ? null : cur().name;
+  let gewaehlt = wahl.get(vorwahl) ?? wahl.values().next().value;
+  const zeilen = [...wahl.values()].map(w => btn("tick-row", w.uebung, e => {
+    gewaehlt = w; zeilen.forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
+  }, {"aria-pressed":String(w === gewaehlt)}));
+  const melden = () => {
+    const id = gewaehlt.uebung + "/schmerz/1";
+    T.saetze = [...T.saetze.filter(x => x.id !== id), {id, geaendert:jetzt(), ...gewaehlt, art:"schmerz", nr:1, ziel:null, gestoppt:null, abzug:0, sekunden:0, sauber:false, schmerz:true}];
+  };
+  return sheet("Schmerzen", [
+    h("h3", {}, "Schmerzen"), P("sec", "Wobei tut es weh?"), h("div", {}, ...zeilen),
+    P("sec", "Das ganze Training ist damit für heute beendet."),
+    painSlider(() => abort(melden)),
+    btn("toggle glass", "Zurück", () => sheetEl.close())
+  ], () => { ui.sheet = null; render(); });
+}
+function schmerzText(){
+  const w = T.saetze.filter(x => x.schmerz).reduce((a,b) => a && a.geaendert > b.geaendert ? a : b, null);
+  const weiter = "Weiter erst, wenn nichts mehr wehtut.";
+  if (!w || w.uebung === ANDERES) return weiter;
+  const vorn = "Schmerzen beim " + w.uebung + ". ";
+  if (!w.skill) return vorn + weiter;
+  /* ab morgen: steht dann eine Pause oder Sperre an, gilt die statt "leichter" */
+  const morgen = plusTage(heute, 1), stand = plan.pfade[w.skill] && skillStand(plan, trainings, w.skill, morgen);
+  return vorn + (stand?.pausiertBis ? zeile(w.skill, stand, morgen) : "Beim nächsten Mal eine Stufe leichter, nur schmerzfrei.");
+}
+function finish(){ const win = snapshot("win out", view.firstChild, sheetEl); beenden(komplett() ? "fertig" : "vorzeitig"); render(); win && zoomOut(win); }
+const setCount = () => STEPS.reduce((n,s,i) => s.art === "halten" ? [n[0] + results(i).filter(r => r).length, n[1] + s.saetze] : n, [0,0]);
+function endSheet(){
+  const after = DAY.danach, [made, total] = setCount(), left = total - made;
+  const fehlt = STEPS.filter(s => testStep(s) && !voll(s)).map(s => s.name);
+  return sheet("Training beenden", [
+    h("h3", {}, "Schon weiter mit " + after + "?"),
+    P("sec", (left === 1 ? "1 Satz fehlt noch." : left ? "Es fehlen noch " + left + " Sätze." : new Intl.ListFormat("de").format(fehlt) + (fehlt.length === 1 ? " fehlt noch." : " fehlen noch.")) + " Das Training in der App ist damit für heute beendet."),
+    btn("main", "Weiter trainieren", () => sheetEl.close()),
+    btn("toggle glass", "Trotzdem beenden", finish)
+  ], () => { ui.sheet = null; render(); });
+}
+function skip(){ stop(); S.phase = "ready"; render(); }
+function openSheet(key, back){ ui.sheet = key; ui.back = back; render(); }
+function begin(){
+  if (S.started) return;
+  /* Das Fenster wächst aus der Karte, begrenzt auf den sichtbaren Bereich */
+  const card = view.querySelector(".card"), c = card.getBoundingClientRect(), a = app.getBoundingClientRect();
+  const r = {left:c.left, right:c.right, top:Math.max(c.top, a.top), bottom:Math.min(c.bottom, a.bottom)};
+  const copy = snapshot("cardcopy", card), behind = snapshot("behind", view.firstChild, nav);
+  const open = () => warmStep(cur()) ? openSheet("warm:" + S.step, "warm" + S.step) : render();
+  T = T ? {...T, beginn:jetzt()} : {datum:heute, art:DAY.art, beginn:jetzt(), geaendert:jetzt(), ende:null, saetze:[]};
+  S.started = true;
+  S.step = T.saetze.length ? ersterOffen() : 0; S.set = warmStep(cur()) ? 0 : offen(cur());
+  persist(); wach();
+  if (!behind) return open();
+  copy.style.cssText = "left:" + (c.left - a.left) + "px;top:" + (c.top - a.top) + "px;width:" + c.width + "px";
+  render(); zoomIn(r, behind, copy, open); /* das Blatt kommt erst nach dem Zoom */
+}
+function warmSheet(i){
+  const s = STEPS[i], ticks = S.ticks[i];
+  return sheet(s.name, [
+    h("h3", {}, s.name), h("div", {}, ...s.uebungen.map((t,k) => {
+      const b = btn("tick-row", t, () => { ticks[k] = !ticks[k]; b.setAttribute("aria-pressed", String(ticks[k])); persist(); }, {"aria-pressed":String(ticks[k])});
+      return b;
+    })), btn("main", "Aufgewärmt", () => { if (S.step === i) weiter(); sheetEl.close(); })
+  ], () => { ui.sheet = null; render(); });
+}
+const list = items => h("ul", {class:"items"}, ...items.map(t => h("li", {}, t)));
+const zielText = s => (testStep(s) || s.ziel == null || s.ausTest) && s.ziel_von != null ? s.ziel_von + " bis " + s.ziel_bis : s.ziel;
+const holdLine = s => testStep(s) ? s.versuche + " Versuche" : s.kurz ? s.minuten + " Minuten" : s.saetze + " Sätze" + (zielText(s) != null ? ", Ziel " + zielText(s) + "\u00a0s" : "");
+/* Tag aus dem Plan; in der Vorschau wird eine geänderte Dauer statt der Sätze genannt */
+function tagAm(datum){
+  const d = tagesplan(plan, trainings, datum, heute);
+  if (d.vorschau) for (const s of d.schritte) if (s.art === "halten" && s.minuten)
+    s.kurz = plan.tage[wochentag(datum)].schritte?.some(a => a.skill === s.skill && a.minuten > s.minuten);
+  return d;
+}
+const sekundenText = r => r.map(x => x.art === "schmerz" ? "Schmerzen" : x.sekunden + " s" + (x.schmerz ? " (Schmerzen)" : "")).join(", ");
+const RANG = {test:0, satz:1, schmerz:2};
+function daySheet(w,i){
+  const datum = isoOf(w,i), d = tagAm(datum), title = langText(datum), file = trainingAm(datum);
+  const warms = d.schritte.filter(warmStep), tests = d.schritte.filter(testStep), holds = d.schritte.filter(s => s.art === "halten");
+  const sec = (name, ...kids) => h("section", {}, h("h4", {}, name), ...kids);
+  let body;
+  if (datum <= heute && file?.saetze.length) {
+    const nach = new Map();
+    for (const x of file.saetze) nach.set(x.uebung, [...nach.get(x.uebung) || [], x]);
+    body = [...warms.map(s => sec(s.name, list(s.uebungen))),
+      ...[...nach].map(([name, r]) => sec(name, P("sec", sekundenText(r.sort((a,b) => RANG[a.art] - RANG[b.art] || a.nr - b.nr)))))];
+  } else body = d.schritte.map(s => warmStep(s) ? sec(s.name, list(s.uebungen))
+    : testStep(s) ? (holds.length || s !== tests[0] ? null : sec("Starttest", P("", s.hinweis), list(tests.map(t => t.name)), ...tests.map(t => plan.hinweise?.[t.stufe] ? P("", plan.hinweise[t.stufe]) : null)))
+    : sec(s.name, s.hinweis ? P("", s.hinweis) : null, s.ausTest && tests[0] ? P("", tests[0].hinweis) : null, h("div", {class:"exline"}, h("p", {class:"sec"}, holdLine(s)), figbox(s.figur))));
+  return sheet(title, [
+    h("h3", {}, title), ...body, sec("Danach " + d.danach, list(d.normales_training))
+  ], () => { ui.sheet = null; render(); });
+}
+
+/* Streak */
+const today = () => streak(plan, trainings, heute);
+const dots = n => h("span", {class:"dots"}, ...[0,1,2].map(i => h("i", {class:i < n ? "on" : null})));
+const FLAME = "M12 3c1 4 6 5.500 6 11a6 6 0 0 1-12 0c0-2.500 1-4 2-5 .500 1.500 1.500 2.500 2.500 2.500C12 9 10.500 6 12 3z";
+const FLAKE = "M12 2v20M3.500 7l17 10M3.500 17l17-10M9.500 3.500 12 6l2.500-2.500M9.500 20.500 12 18l2.500 2.500";
+function streakChip(){
+  const k = today();
+  const b = btn("streak glass", null, () => openSheet("streak", "streak"), {"data-key":"streak", "aria-label":k.eingefroren ? "Streak eingefroren bei " + k.zahl + " Tagen, " + k.geschafft + " von 3 Tagen geschafft" : "Streak: " + k.zahl + " Tage"});
+  b.append(h("s:svg", {viewBox:"0 0 24 24", "aria-hidden":"true"}, h("s:path", {d:k.eingefroren ? FLAKE : FLAME})), h("span", {class:"num" + (k.eingefroren ? " sec" : "")}, String(k.zahl)), ...(k.eingefroren ? [dots(k.geschafft)] : []));
+  return b;
+}
+function streakSheet(){
+  const k = today(), left = 3 - k.geschafft;
+  return sheet("Streak", [
+    h("p", {class:"center num" + (k.eingefroren ? " sec" : "")}, String(k.zahl)), P("center", "Tage nach Plan"),
+    ...(k.eingefroren ? [dots(k.geschafft), P("center", "Eingefroren. Noch " + left + (left === 1 ? " Tag" : " Tage") + " nach Plan, dann geht es bei " + (k.zahl + 3) + " weiter.")] : []),
+    P("sec", "Ruhetage zählen mit. Verpasst du ein Training, friert die Zahl ein. Nach drei Tagen nach Plan geht sie weiter, und die drei Tage zählen mit. Brichst du wegen Schmerzen ab, zählt der Tag trotzdem.")
+  ], () => { ui.sheet = null; render(); });
+}
+
+/* Speicherstand */
+const schluesselFehler = f => ["token","rechte","zugriff","kein-token"].includes(f?.art);
+function standText(){
+  if (verloren) return "Nicht gespeichert. App offen lassen.";
+  if (schluessel) return "Schlüssel prüfen";
+  let n = 0;
+  try { n = Object.keys(JSON.parse(localStorage.getItem("statik.warteschlange")) || {}).length; } catch {}
+  return n ? n + (n === 1 ? " Training wartet" : " Trainings warten") + " aufs Senden" : "Alles gespeichert";
+}
+const zeigeStand = () => app.querySelectorAll("[data-stand]").forEach(e => e.textContent = standText());
+function datenSheet(){
+  let sicher = false;
+  const weg = btn("toggle glass", "Schlüssel löschen", () => {
+    if (!sicher) { sicher = true; weg.textContent = "Wirklich löschen?"; return; }
+    tokenLoeschen(); schluessel = true; sheetEl.close();
+  });
+  return sheet("Daten", [
+    h("h3", {}, "Daten"), h("p", {class:"sec", "data-stand":""}, standText()),
+    btn("main", "Jetzt senden", () => abgleichen()),
+    btn("toggle glass", "Schlüssel ändern", () => { ui.sheet = null; ui.setup = true; render(); }),
+    weg
+  ], () => { ui.sheet = null; render(); });
+}
+
+/* Blatt von unten. Ohne onClose ist es nicht wegwischbar. */
+function sheet(label, kids, onClose){
+  const box = h("div", {class:"sheet glass", role:"dialog", "aria-modal":"true", "aria-label":label, tabindex:"-1"}, onClose ? h("div", {class:"grip", "aria-hidden":"true"}) : null, ...kids);
+  const scrim = h("div", {class:"scrim"}, box);
+  if (!onClose) return scrim;
+  let y0 = null, dy = 0, drag = false, trail = [];
+  const place = (transform, shade, transition) => { box.style.transform = transform; scrim.style.background = shade; box.style.transition = scrim.style.transition = transition; };
+  scrim.close = () => {
+    box.style.animation = scrim.style.animation = "none"; place("translateY(100%)", "transparent", "");
+    scrim.classList.add("closing"); setTimeout(() => scrim.remove(), matchMedia("(prefers-reduced-motion:reduce)").matches ? 0 : 400);
+    sheetEl = sheetKey = null; onClose();
+  };
+  scrim.addEventListener("click", e => { if (e.target === scrim) scrim.close(); });
+  box.addEventListener("pointerdown", e => { if (!e.isPrimary || e.button) return; y0 = e.clientY; dy = 0; drag = false; trail = [[e.timeStamp, y0]]; });
+  box.addEventListener("pointermove", e => {
+    if (y0 == null) return;
+    if (!e.buttons) { y0 = null; return; }
+    dy = e.clientY - y0;
+    /* Capture erst ab 8 px, damit Tippen im Blatt weiter geht */
+    if (!drag) { if (Math.abs(dy) < 8) return; drag = true; box.setPointerCapture(e.pointerId); box.style.animation = scrim.style.animation = "none"; }
+    trail.push([e.timeStamp, e.clientY]); while (trail.length > 2 && e.timeStamp - trail[0][0] > 100) trail.shift();
+    place("translateY(" + (dy > 0 ? dy : dy * .06) + "px)", "rgba(0,0,0," + .55 * (1 - Math.max(0, dy) / box.offsetHeight) + ")", "none");
+  });
+  const end = e => {
+    if (y0 == null) return;
+    y0 = null;
+    if (!drag) return;
+    setTimeout(() => drag = false); /* der Klick nach dem Zug kommt noch davor */
+    const [t, y] = trail[0], speed = (e.clientY - y) / Math.max(1, e.timeStamp - t);
+    if (e.type === "pointerup" && dy > 0 && (dy > 120 || speed > .5)) scrim.close(); else place("", "", "");
+  };
+  box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
+  box.addEventListener("click", e => { if (drag) { e.stopPropagation(); e.preventDefault(); } }, true);
+  return scrim;
+}
+
+/* dom helpers */
+function h(tag, props, ...kids){
+  const e = tag === "svg" || tag.startsWith("s:") ? document.createElementNS("http://www.w3.org/2000/svg", tag.replace("s:","")) : document.createElement(tag);
+  for (const [k,v] of Object.entries(props || {})) {
+    if (k === "on") e.addEventListener("click", v);
+    else if (v != null) e.setAttribute(k, v);
+  }
+  e.append(...kids.filter(k => k != null && k !== false));
+  return e;
+}
+const btn = (cls, text, on, extra) => h("button", {type:"button", class:cls, on, ...extra}, text);
+const P = (cls, text) => h("p", {class:cls}, text);
+const setLine = () => cur().name + (testStep(cur()) ? ", Versuch " : ", Satz ") + (S.set + 1) + " von " + anzahl(cur());
+function resultsText(s,i){
+  /* nach dem Ende gilt nur das Aufwärmen als gemacht, auf das noch ein Satz folgte */
+  if (warmStep(s)) return S.step > i && (!S.finished || i < letzteZeile()) ? "Aufgewärmt" : s.uebungen.length + " Übungen";
+  const r = eintraege(s);
+  return r.length ? Array.from(S.finished ? r.filter(x => x) : r, x => x == null ? "offen" : x.sekunden + " s" + (x.schmerz ? " (Schmerzen)" : "")).join(", ") : holdLine(s);
+}
+
+/* figure */
+const POSE = {
+  frogstand:[80,135,16.5,231.5,15,170], lean:[105,105,-29,-29,-29,159], tuckPlanche:[110,110,5,228,2,170],
+  advTuckPlanche:[115,115,0,265,0,170], straddlePlanche:[120,120,0,0,0,170], fullPlanche:[125,125,0,0,0,170],
+  wallHandstand:[87,87,87,87,87,250], handstand:[90,90,90,90,90,250], tuckLever:[250,250,0,128,-30,180],
+  advTuckLever:[250,250,0,90,0,180], hollow:[-12,-12,-16,14,14,140], oneLegLever:[250,250,0,0,0,180], straddleLever:[250,250,0,0,0,180], fullLever:[250,250,0,0,0,180]
+};
+/* Posen auf Parallettes; Levers hängen an der Stange, der Rest steht mit den Händen am Boden */
+const PARALLETTES = ["lean","tuckPlanche","advTuckPlanche","straddlePlanche","fullPlanche"];
+const NAMES = {
+  hollow:"Hollow Hold", frogstand:"Frogstand", lean:"Planche Lean", tuckPlanche:"Tuck Planche", advTuckPlanche:"Advanced Tuck Planche", straddlePlanche:"Straddle Planche", fullPlanche:"Volle Planche",
+  wallHandstand:"Handstand an der Wand", handstand:"Freier Handstand", tuckLever:"Tuck Front Lever", advTuckLever:"Advanced Tuck Front Lever", oneLegLever:"Front Lever mit einem Bein", straddleLever:"Straddle Front Lever", fullLever:"Voller Front Lever"
+};
+/* vector: fore, upper, torso, head, then leg A and leg B each as thigh, shin, length factor, then support (1 = bar above) */
+function vec(name){
+  const [f,u,t,th,sh,hd] = POSE[name];
+  let A = [th,sh,1], B = [th,sh,1];
+  if (name.startsWith("straddle")) { A = [11,11,.75]; B = [-11,-11,.75]; }
+  if (name === "oneLegLever") { A = [0,0,1]; B = [128,-30,1]; }
+  return [f,u,t,hd,...A,...B, name.endsWith("Lever") ? 1 : 0];
+}
+const add = (p, len, deg) => [p[0] + len * Math.cos(deg * Math.PI/180), p[1] - len * Math.sin(deg * Math.PI/180)];
+function joints(v){
+  const hand = [0,0], el = add(hand,28,v[0]), sho = add(el,30,v[1]), hip = add(sho,52,v[2]), head = add(sho,27,v[3]);
+  const leg = i => { const k = add(hip,46*v[i+2],v[i]); return [hip,k,add(k,46*v[i+2],v[i+1])]; };
+  return {hand,el,sho,hip,head,A:leg(4),B:leg(7)};
+}
+function figure(name){
+  if (!Object.hasOwn(POSE, name)) return null;
+  /* Hollow Hold liegt: der Boden ist unter dem unteren Rücken, nicht unter den Händen */
+  const v = vec(name), j = joints(v), lever = v[10], para = PARALLETTES.includes(name), back = name === "hollow", ground = back ? j.hip[1] + 8 : para ? 19 : 5;
+  /* Kontaktpunkte neben den Händen */
+  const extra = name === "frogstand" ? [j.A[1], "Knie auf den Ellenbogen"] : name === "lean" ? [j.A[2], "Zehen am Boden"] : name === "wallHandstand" ? [j.A[2], "Zehen an der Wand"] : null;
+  const contacts = back ? [[j.hip[0], ground]] : extra ? [j.hand, extra[0]] : [j.hand];
+  const svg = h("svg", {class:"fig", role:"img", "aria-label":NAMES[name] + ", Kontakt: " + (back ? "unterer Rücken am Boden" : "Hände " + (lever ? "an der Klimmzugstange" : para ? "auf den Parallettes" : "am Boden") + (extra ? ", " + extra[1] : "")), preserveAspectRatio:"xMidYMid meet"});
+  const line = (pts, w, c) => h("s:polyline", {points:pts.map(p => p.map(n => n.toFixed(1))).join(" "), fill:"none", stroke:c, "stroke-width":w, "stroke-linecap":"round", "stroke-linejoin":"round"});
+  /* each limb: page-coloured rim first, so overlapping limbs stay apart */
+  const limb = (parts, col) => [...parts.map(([pts,w]) => line(pts, w+5, "#000")), ...parts.map(([pts,w]) => line(pts, w, col))];
+  const leg = L => [[[L[0],L[1]],13], [[L[1],L[2]],10]];
+  const joint = (pt, r) => h("s:circle", {cx:pt[0], cy:pt[1], r, fill:"#fff"}); /* re-joins the limb the rim cut off */
+  const head = (r, col) => h("s:circle", {cx:j.head[0], cy:j.head[1], r, fill:col});
+  const sline = (x1,y1,x2,y2,w=2.5*k,c="#6E6E74") => h("s:line", {x1,y1,x2,y2,stroke:c,"stroke-width":w,"stroke-linecap":"round"});
+  const gear = (x1,y1,x2,y2,w) => sline(x1,y1,x2,y2,w,"#8E8E93");
+  const pts = [j.hand,j.el,j.sho,j.hip,...j.A,...j.B];
+  const xs = pts.map(p => p[0]).concat(j.head[0]-11, j.head[0]+11), ys = pts.map(p => p[1]).concat(j.head[1]-11, j.head[1]+11);
+  const wall = name === "wallHandstand" ? 16.5 : null;
+  if (name.endsWith("andstand")) xs.push(-40, wall ?? 40); /* Handstände sind schmal, der Boden braucht Breite */
+  /* in großen Posen größer zeichnen, damit der Kern auch in kleinen Figuren sichtbar bleibt */
+  const k = Math.max(1, (Math.max(...xs) - Math.min(...xs)) / 160, (Math.max(...ys) - Math.min(...ys)) / 130);
+  if (lever) { ys.push(-42); }
+  if (para) { xs.push(-30, 30); ys.push(ground); }
+  for (const [x,y] of contacts) { xs.push(x - 11*k, x + 11*k); ys.push(y - 11*k, y + 11*k); }
+  if (lever) svg.append(gear(0,0,0,-40,5)); /* von der Seite ist die Stange nur ein Punkt */
+  else {
+    svg.append(sline(Math.min(...xs), ground, wall ?? Math.max(...xs), ground));
+    if (wall) svg.append(sline(wall, ground, wall, Math.min(...ys)));
+    if (para) svg.append(gear(-26,0,26,0,6), ...[-1,1].flatMap(d => [gear(18*d,2,22*d,16,5), gear(18*d,17,27*d,17,3)]));
+  }
+  const disc = ([cx,cy], r, fill) => h("s:circle", {cx, cy, r:r*k, fill});
+  svg.append(...limb(leg(j.B), "#5A5A60"), ...limb([[[j.sho,j.hip],17]], "#fff"), ...limb(leg(j.A), "#fff"), joint(j.hip, 6.5),
+    ...limb([[[j.hand,j.el,j.sho],8]], "#fff"), joint(j.sho, 8.5), head(13.5, "#000"), head(11, "#fff"),
+    ...contacts.flatMap(c => [disc(c, 10.5, "#000"), disc(c, 8, "#fff"), disc(c, 3.8, "#000")]));
+  const x0 = Math.min(...xs)-6, y0 = Math.min(...ys)-6;
+  svg.setAttribute("viewBox", [x0, y0, Math.max(...xs)+6-x0, Math.max(...ys)+6-y0].join(" "));
+  return svg;
+}
+const figbox = name => h("div", {class:"figbox"}, figure(name));
+
+/* wie "Ausschalten" beim iPhone: nur vom Knopf aus und erst ab 90 % */
+function painSlider(fire){
+  const knob = h("span", {class:"knob"}, h("svg", {viewBox:"0 0 24 24", "aria-hidden":"true"}, h("s:path", {d:"M6 6l12 12M18 6 6 18"}))), txt = h("span", {class:"txt"}, "Wischen zum Abbrechen");
+  const el = h("div", {class:"slide", role:"slider", tabindex:"0", "aria-label":"Training wegen Schmerzen abbrechen", "aria-valuemin":"0", "aria-valuemax":"100", "aria-valuenow":"0"}, txt, knob);
+  let x0 = null, p = 0;
+  const way = () => el.clientWidth - 56;
+  const set = v => { p = Math.max(0, Math.min(1, v)); knob.style.transform = "translateX(" + p * way() + "px)"; txt.style.opacity = 1 - p; el.setAttribute("aria-valuenow", String(Math.round(p * 100))); };
+  el.addEventListener("pointerdown", e => {
+    e.stopPropagation(); /* sonst schließt die Wischgeste des Blatts mit */
+    if (!e.isPrimary || e.button || !knob.contains(e.target)) return;
+    x0 = e.clientX - p * way(); el.setPointerCapture(e.pointerId); el.classList.add("drag");
+  });
+  el.addEventListener("pointermove", e => { if (x0 != null) set((e.clientX - x0) / way()); });
+  const end = e => {
+    if (x0 == null) return;
+    if (e.type === "pointerup") set((e.clientX - x0) / way());
+    x0 = null; el.classList.remove("drag");
+    if (e.type === "pointerup" && p >= .9) fire(); else set(0);
+  };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  el.addEventListener("keydown", e => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault(); set(Math.round(p * 10 + d) / 10); if (p === 1) fire();
+  });
+  return el;
+}
+
+/* result sheet, shared */
+function resultSheet(){
+  const hand = S.manual != null, s = cur(), test = testStep(s);
+  let secs = hand ? results(S.step)[S.manual]?.sekunden ?? (test ? 0 : zielVon(s) ?? 0) : S.secs, clean = hand ? results(S.step)[S.manual]?.sauber ?? true : S.clean;
+  /* nach dem Halten überlebt jede Änderung einen Neustart */
+  const merk = () => { if (!hand) { S.secs = secs; S.clean = clean; persist(); } };
+  const n = h("span", {class:"num"}, String(secs));
+  const change = d => () => { secs = Math.max(0, secs + d); n.textContent = secs; merk(); };
+  const q = test ? P("sec", "Zähl nur die Zeit mit sauberer Form.") : h("div", {class:"seg", role:"group", "aria-label":"Ausführung"}, ...["Sauber","Nicht sauber"].map((t,i) => btn("", t, e => {
+    clean = i === 0; [...q.children].forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); merk();
+  }, {"aria-pressed":String((i === 0) === clean)})));
+  /* solange der Schieber offen ist, gibt es kein Speichern */
+  let slide;
+  const entry = schmerz => ({gestoppt:hand ? null : Math.round(S.raw * 10) / 10, abzug:hand ? 0 : EXIT(), sekunden:secs, sauber:clean, schmerz});
+  const store = btn("main", "Speichern", () => save(entry(false)));
+  const back = btn("toggle glass", "Zurück", () => { slide.replaceWith(p); back.replaceWith(store); p.focus({preventScroll:true}); });
+  const p = btn("toggle glass", "Schmerzen", () => {
+    slide = painSlider(() => abort(() => eintragen(S.manual ?? S.set, entry(true))));
+    p.replaceWith(slide); store.replaceWith(back); slide.focus({preventScroll:true});
+  });
+  return sheet("Ergebnis", [
+    P("sec", s.name + (test ? ", Versuch " : ", Satz ") + ((S.manual ?? S.set) + 1) + ", Sekunden"),
+    h("div", {class:"big"}, btn("round glass", "−", change(-1), {"aria-label":"Eine Sekunde weniger"}), n, btn("round glass", "+", change(1), {"aria-label":"Eine Sekunde mehr"})),
+    hand ? null : P("sec", "Getippt nach " + Math.floor(S.raw) + " s, " + EXIT() + " s fürs Rauskommen abgezogen."),
+    q, p, store
+  ], hand ? () => { S.manual = null; render(); } : null);
+}
+/* halten: countdown, holding, result nach Timer */
+function holdScreen(){
+  const s = cur(), counting = S.phase === "countdown", holding = S.phase === "holding";
+  const surface = h("div", {class:"surface"}), tint = h("div", {class:"tint"}), gloss = h("div", {class:"gloss"}), giant = h("span", {class:"giant num"}), real = h("p", {}, "Echtzeit"), netNum = h("span", {class:"num"}), net = h("p", {class:"net"}, netNum, "ohne Rauskommen"), hint = h("p", {class:"hint"});
+  /* Test: keine Ziellinie, Höhe nach Skala, Gelb erst über dem anderen Versuch */
+  const test = testStep(s), ziel = test ? null : zielVon(s), r = results(S.step);
+  const n = test ? r.findIndex((x,k) => x && k !== S.set) : -1;
+  const lastV = test ? r[n]?.sekunden : s.letzte?.[S.set], scale = test ? s.skala : ziel;
+  const pct = t => Math.min(100, t / scale * 78), from = test && n < 0 ? 100 : pct(lastV ?? ziel); /* Gelb erst ab dem letzten Mal */
+  /* nahe am Ziel oder darüber würden sich die Beschriftungen überdecken */
+  const near = !test && lastV != null && lastV >= ziel * .9;
+  const mark = lastV != null && !near ? h("div", {class:"line last", style:"top:" + Math.max(22, 100 - pct(lastV)) + "%" + (test ? ";padding-right:6px" : "")}, test ? "Versuch " + (n + 1) + ",\n" + lastV + " s" : "Letztes\nMal " + lastV + " s") : null;
+  const ink = h("div", {class:"ink"},
+    test ? null : h("div", {class:"line", style:"top:22%"}, "Ziel " + ziel + " s" + (near ? ", letztes Mal " + lastV + " s" : "")),
+    mark, h("div", {class:"head"}, setLine()), figbox(figName(s)), h("div", {class:"readout"}, giant, real, net), hint);
+  /* gleiche Form wie die Fläche, unten weiß (ändert bei multiply nichts), darüber gelb */
+  tint.style.background = "linear-gradient(to top,#fff calc(32px + " + from + "*var(--hoch)),var(--accent) 0)";
+  const paint = (t, fill = t) => {
+    giant.textContent = Math.floor(t);
+    netNum.textContent = Math.max(0, Math.floor(t - EXIT())) + " s";
+    surface.style.height = tint.style.height = gloss.style.height = "calc(" + pct(fill) + "% + 32px)";
+    if (holding) hint.textContent = !test && t >= ziel ? "Ziel erreicht. Komm raus, dann tippen." : "Komm erst raus, dann tippen.";
+  };
+  if (counting) {
+    giant.textContent = S.count; giant.classList.add("dim"); real.style.visibility = net.style.visibility = "hidden"; hint.textContent = "Gleich geht's los. Tippen bricht ab.";
+    ui.count = n => giant.textContent = n;
+  } else {
+    if (holding) paint(elapsed()); else paint(S.raw, S.secs);
+    if (holding) ui.tick = paint;
+  }
+  const act = counting ? cancel : holding ? halt : null;
+  return h(act ? "button" : "div", {type:act ? "button" : null, class:"tap", on:act, "aria-label":counting ? "Abbrechen" : holding ? "Stoppen" : null}, surface, ink, tint, gloss);
+}
+
+/* zeitachse */
+function nextText(){
+  for (let k = 1; k <= 14; k++) {
+    const datum = plusTage(heute, k), d = tagesplan(plan, trainings, datum, heute);
+    if (!d.frei) return "Nächstes Training: " + LONG[wochentag(datum)] + ", " + (d.minuten == null && d.schritte.some(testStep) ? "Starttest" : d.skill) + ".";
+  }
+  return "";
+}
+function timeline(day, steps){
+  const tl = h("div", {class:"timeline" + (training() ? "" : " card glass")}), intro = !S.started;
+  steps.forEach((s,i) => {
+    const eigen = steps === STEPS, active = training() && i === S.step, isWarm = warmStep(s);
+    const off = S.aborted != null ? i > S.aborted : S.finished && i >= S.step && !eintraege(s).some(r => r);
+    const again = isWarm && eigen && i < S.step && !S.finished;
+    const text = [h("strong", {}, titel(s, steps)), h("div", {class:"num"}, off ? "entfällt" : eigen ? resultsText(s,i) : isWarm ? s.uebungen.length + " Übungen" : holdLine(s))];
+    const content = active ? (isWarm ? warmTile(s,i) : tile(s,i))
+      : !isWarm ? h("div", {class:"exline"}, h("div", {}, ...text), figbox(figName(s)))
+      : again ? btn("warmrow", null, () => openSheet("warm:" + i, "warm" + i), {"data-key":"warm" + i})
+      : h("div", {}, ...text);
+    if (again && !active) content.append(...text);
+    tl.append(h("div", {class:"row" + (active ? "" : intro ? " quiet intro" : " quiet")}, h("div", {class:"min"}, String(i && s.ab_minute === steps[i - 1].ab_minute ? "" : s.ab_minute ?? "")), content,
+      !i && eigen && canStart() ? btn("startbtn", icon(h("s:path", {d:"M9 6.5v11l9-5.5z"})), begin, {"aria-label":"Training starten", "data-key":"start"}) : null));
+  });
+  tl.append(h("div", {class:"row quiet" + (intro ? " intro" : ""), style:"min-height:44px"}, h("div", {class:"min"}, String(day.minuten ?? "")), h("div", {}, S.aborted != null ? day.danach + " entfällt" : "Danach " + day.danach)));
+  return tl;
+}
+function todayView(){
+  const weh = () => btn("streak glass", "Schmerzen", () => openSheet("weh", "weh"), {"data-key":"weh"});
+  const title = text => h("div", {class:"title"}, h("h2", {}, text), training() ? weh() : streakChip());
+  if (DAY.frei) {
+    if (heute >= plan.start) return [title("Heute frei"), P("sec", nextText())];
+    const first = tagAm(plan.start);
+    return [title("Heute frei"), P("sec", "Los geht es am " + langText(plan.start) + "."), ...(first.frei ? [] : [timeline(first, first.schritte)])];
+  }
+  const out = [title(S.aborted != null ? "Training abgebrochen" : S.finished && done() ? "Fertig für heute." : S.finished ? "Training beendet" : done() ? "Fertig für heute." : S.started ? "Training" : DAY.minuten == null ? "Heute Starttest" : "Heute, " + DAY.minuten + " Minuten")];
+  if (training() && verloren) out.push(P("sec", standText()));
+  const [made, total] = setCount();
+  if (S.aborted != null) out.push(P("sec", schmerzText()));
+  else if (done()) out.push(P("sec", "Alle Sätze sind eingetragen."));
+  else if (S.finished) out.push(P("sec", total ? made + " von " + total + " Sätzen gemacht." : STEPS.filter(s => testStep(s) && voll(s)).length + " von " + STEPS.filter(testStep).length + " Übungen getestet."));
+  else if (S.step <= 1 && DAY.satz) out.push(P("sec", DAY.satz));
+  out.push(timeline(DAY, STEPS));
+  return out;
+}
+const canStart = () => ui.page === "today" && !S.started && !DAY.frei && zaehlt(STEPS);
+function home(){
+  const root = h("div", {style:"position:absolute;inset:0"});
+  const sc = h("div", {class:"screen " + ui.page + (training() ? " training" : "")});
+  if (ui.page === "paths") sc.append(h("div", {class:"title"}, h("h2", {}, "Pfade")), ...pathsView());
+  else if (ui.page === "plan") sc.append(...planView());
+  else sc.append(...todayView());
+  if (!training()) sc.append(h("div", {class:"meta stand"}, btn("", standText(), () => openSheet("daten", "daten"), {"data-key":"daten", "data-stand":""})));
+  root.append(sc, ...(training() ? [endButton()] : []));
+  return root;
+}
+/* der einzige Weg aus dem Training; in der Pause gesperrt */
+function endButton(){
+  const rest = S.phase === "rest";
+  const b = btn((done() ? "main go" : "toggle glass") + " endbtn", "Weiter mit " + DAY.danach + " ", () => komplett() ? finish() : openSheet("end", "end"), {"data-key":"end", disabled:rest ? "" : null});
+  b.append(h("small", {}, rest ? "erst nach der Pause" : "beendet das Training in der App"));
+  return b;
+}
+function warmTile(s,i){
+  const go = btn("main go", s.name + " öffnen", () => openSheet("warm:" + i, "warm" + i), {"data-key":"warm" + i});
+  ui.mounted = () => go.scrollIntoView({block:"nearest"});
+  return h("div", {class:"tile glass"}, h("h3", {}, s.name), P("sec", s.uebungen.length + " Übungen"), h("div", {style:"margin-top:10px"}, go));
+}
+function turnWeek(step, back){
+  const w = clampWeek(ui.week + step);
+  if (w === ui.week) return;
+  ui.slide = w > ui.week ? "next" : "prev"; ui.week = w; ui.back = back; render();
+}
+const chevron = d => h("s:svg", {viewBox:"0 0 8 14", "aria-hidden":"true"}, h("s:path", {d}));
+function planView(){
+  const w = ui.week, now = clampWeek(weekNow()), ab = plan.vorschau && Math.floor(tageZwischen(plan.start, plan.vorschau.ab) / 7);
+  const arrow = (step, key, label, path) => {
+    const b = btn("arrow glass", null, () => turnWeek(step, key), {"data-key":key, "aria-label":label, disabled:(step < 0 ? w === 0 : w === weeks() - 1) ? "" : null});
+    b.append(chevron(path)); return b;
+  };
+  const week = h("div", {class:"week " + ui.slide}, ...DAYS.map((_,d) => weekRow(w,d)));
+  ui.slide = "";
+  let from = null, swiped = false;
+  week.addEventListener("pointerdown", e => { from = [e.clientX, e.clientY]; swiped = false; });
+  week.addEventListener("pointermove", e => {
+    if (!from || !e.buttons) return;
+    const dx = e.clientX - from[0], dy = e.clientY - from[1];
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) { from = null; swiped = true; turnWeek(dx < 0 ? 1 : -1); }
+  });
+  week.addEventListener("click", e => { if (swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
+  return [
+    h("div", {class:"title"}, h("h2", {}, "KW " + isoWeek(dateOf(w,0))), arrow(-1, "prev", "Vorige Woche", "M7 1 1 7l6 6"), arrow(1, "next", "Nächste Woche", "M1 1l6 6-6 6")),
+    h("p", {class:"sec"}, range(w), DAYS.some((_,d) => tagesplan(plan, trainings, isoOf(w,d), heute).vorschau) ? h("span", {class:"chip"}, "Vorschau") : null),
+    week,
+    w === now ? "" : btn("toggle glass", "Zu dieser Woche", () => turnWeek(now - w, "tab-plan"), {style:"width:100%;margin-top:10px"}),
+    ab != null ? P("sec note", vorschauText(w < ab)) : ""
+  ];
+}
+/* Skills, die im Wochenplan noch keinen Schritt haben */
+const spaeter = () => Object.keys(plan.pfade).filter(k => !plan.tage.some(t => t.schritte?.some(s => s.skill === k)));
+function vorschauText(vorher){
+  if (vorher || !plan.vorschau.hinweis) return spaeter().join(", ") + " startet frühestens am " + datumText(plan.vorschau.ab) + ".";
+  return plan.vorschau.hinweis;
+}
+function weekRow(w,i){
+  const datum = isoOf(w,i), d = tagAm(datum), isToday = datum === heute, past = datum < heute;
+  const tag = h("span", {class:"tag"}, DAYS[wochentag(datum)] + " " + dateOf(w,i).getUTCDate() + ".", isToday ? h("small", {}, "Heute") : null);
+  if (d.frei) return h("div", {class:"day free"}, tag, h("span", {}, "Frei"));
+  const holds = d.schritte.filter(s => s.art === "halten"), tests = d.schritte.filter(testStep);
+  const nurTest = tests.length && !holds.length;
+  const short = holds.map(s => tests.some(t => t.stufe === s.stufe) ? testName(s) : s.ziel_von != null && !s.leichter ? s.saetze + " × " + s.stufe : s.name).join(", ");
+  const sub = nurTest ? tests.map(s => s.name).join(", ") : (short ? short + ", dann " : "Danach ") + d.danach;
+  const file = trainingAm(datum), ende = file?.ende, ok = ende === "fertig" || ende === "schmerz";
+  const miss = !ok && past && zaehlt(d.schritte) ? (ende || file?.saetze.length ? "früher beendet" : "verpasst") : null;
+  const key = "day:" + w + ":" + i;
+  const b = btn("day" + (isToday ? " today glass" : "") + (ok ? " done" : ""), null, () => openSheet(key, "day" + i), {"data-key":"day" + i, "aria-current":isToday ? "date" : null});
+  const mark = chevron(ok ? "M1 7.500 3 10l4.500-6.500" : "M1 1l6 6-6 6");
+  if (ok) { mark.removeAttribute("aria-hidden"); mark.setAttribute("role", "img"); mark.setAttribute("aria-label", "nach Plan"); }
+  b.append(tag, h("span", {}, h("strong", {}, nurTest ? "Starttest" : d.skill), h("span", {class:"sec"}, sub)), h("span", {class:miss ? "faint" : "sec num"}, miss ?? (d.minuten ? d.minuten + " Min." : "")), mark);
+  return b;
+}
+/* weiß bis zum Wert vom letzten Mal, gelb nur das Stück darüber */
+function todayBar(secs, last, pct){
+  const edge = secs > last ? parseFloat(pct(last)) / parseFloat(pct(secs)) * 100 + "%" : null;
+  return h("i", {class:"now", style:"width:" + pct(secs) + (edge ? ";background:linear-gradient(90deg,#fff " + edge + ",var(--accent) " + edge + ")" : "")});
+}
+function tile(s,i){
+  const t = h("div", {class:"tile glass"}), test = testStep(s), ziel = test ? null : zielVon(s), r = results(i), label = test ? "Versuch " : "Satz ";
+  t.append(h("header", {}, h("div", {}, h("h3", {}, titel(s)), P("sec", test ? s.versuche + " Versuche" : "Stufe " + s.stufeNr + " von " + s.stufenVon + ", Ziel\u00a0" + ziel + "\u00a0s")), figbox(figName(s))));
+  const max = test ? s.skala : ziel * 1.25, pct = v => Math.min(100, v / max * 100) + "%";
+  for (let k = 0; k < anzahl(s); k++) {
+    const x = r[k], last = test ? null : s.letzte?.[k];
+    /* Gelb ab dem letzten Mal, ohne ein solches ab der Ziellinie; im Test ab dem anderen Versuch */
+    const base = test ? r.find((y,j) => y && j !== k && j < k)?.sekunden ?? Infinity : last ?? ziel;
+    const row = btn("setrow" + (test ? " versuch" : ""), null, () => enter(k), {"data-key":"set" + k, disabled:x?.vonTest ? "" : null,
+      "aria-label":label + (k+1) + (x?.vonTest ? ", aus dem Test" : " eintragen") + (last != null ? ", letztes Mal " + last + " Sekunden" : "") + (x ? ", heute " + x.sekunden : "")});
+    row.append(...(test ? [h("span", {class:"sec"}, label + (k+1))] : []),
+      h("span", {class:"t"}, last != null ? h("i", {class:"ghost", style:"width:" + pct(last)}) : null, todayBar(x ? x.sekunden : 0, base, pct), test ? null : h("span", {class:"tick"}), x?.vonTest ? h("small", {class:"aus"}, "aus dem Test") : null),
+      h("span", {class:"num"}, x ? x.sekunden + " s" : ""));
+    t.append(row);
+  }
+  if (test) t.append(h("p", {class:"faint", style:"color:var(--sec)"}, s.hinweis));
+  else t.append(s.hinweis ? h("p", {class:"faint", style:"color:var(--sec)"}, s.hinweis) : "", h("p", {class:"faint"}, (s.letzte?.some(v => v != null) ? "Grau ist letztes Mal. " : "") + "Zeile antippen, um Sekunden einzutragen."));
+  let go;
+  if (S.phase === "rest") {
+    const rest = h("span", {class:"num"}, String(S.rest)); ui.rest = x => rest.textContent = x;
+    go = btn("main", "Weiter", skip);
+    t.append(h("p", {style:"text-align:center;font-size:28px;margin:8px 0"}, "Pause ", rest, " s"), go);
+  } else {
+    go = btn("main go", label + (S.set + 1) + " starten", start);
+    t.append(h("div", {style:"margin-top:10px"}, go));
+  }
+  if (test && r.some(x => x)) t.append(h("div", {style:"margin-top:8px"}, btn("main toggle glass", "Reicht, weiter", reicht, {style:"background:var(--glass);color:#fff"})));
+  ui.mounted = () => go.scrollIntoView({block:"nearest"});
+  return t;
+}
+function pathsView(){
+  const detail = h("div", {class:"detail", "aria-live":"polite"});
+  const bricks = [];
+  const limit = s => s.aufstieg.saetze + " × " + s.aufstieg.sekunden + " s";
+  const status = (name,i) => {
+    const {aktuell, stufen} = plan.pfade[name];
+    if (i < aktuell) return "Geschafft.";
+    if (i === aktuell) return spaeter().includes(name) && plan.vorschau ? "Startet frühestens am " + datumText(plan.vorschau.ab) + "." : "Hier bist du.";
+    return "Noch gesperrt." + (stufen[i].bedingung ? " Offen: " + stufen[i].bedingung + "." : "");
+  };
+  const pick = (name, i) => {
+    ui.pick = [name, i];
+    const p = plan.pfade[name], s = p.stufen[i];
+    detail.replaceChildren(figbox(s.figur), h("h3", {}, s.name), P("", (i === p.stufen.length - 1 ? "Ziel: " : "Aufstieg ab ") + limit(s) + (s.vorlaeufig ? " (vorläufig)" : "")), P("sec", status(name, i)));
+    bricks.forEach(([b, key]) => b.setAttribute("aria-pressed", String(key === name + i)));
+  };
+  const towers = h("div", {class:"towers"}, ...Object.entries(plan.pfade).map(([name,p]) => h("div", {class:"col"}, h("h3", {}, name), ...p.stufen.map((s,i) => {
+    const state = i < p.aktuell ? "passed" : i === p.aktuell ? "current" : "locked";
+    const b = btn("brick " + state + (i === p.stufen.length - 1 ? " goal" : ""), null, () => pick(name, i), {"aria-label":name + ": " + s.name + ", " + limit(s) + ". " + status(name, i)});
+    b.append(h("span", {}, s.name));
+    bricks.push([b, name + i]);
+    return b;
+  }))));
+  if (!plan.pfade[ui.pick?.[0]]?.stufen[ui.pick[1]]) ui.pick = firstPick();
+  pick(...ui.pick);
+  return [detail, towers];
+}
+const firstPick = () => { const [name, p] = Object.entries(plan.pfade)[0]; return [name, p.aktuell]; };
+
+/* shell */
+const app = document.getElementById("app"), view = h("div", {id:"view"});
+/* die Leiste wird nur einmal gebaut, sonst kann die Auswahl nicht gleiten */
+const icon = (...shapes) => h("s:svg", {viewBox:"0 0 24 24", "aria-hidden":"true"}, ...shapes);
+const dot = y => h("s:circle", {cx:12, cy:y, r:2.5, style:"fill:currentColor"});
+const block = (x,y,width) => h("s:rect", {x, y, width, height:5, rx:1.5});
+const tab = (page, text, image) => {
+  const go = () => {
+    view.querySelector(".screen").scrollTop = 0;
+    if (page === "plan") ui.week = clampWeek(weekNow());
+    if (page === "paths") ui.pick = firstPick();
+    ui.page = page; render();
+  };
+  const b = btn("", null, go, {"data-page":page});
+  b.go = go; b.setAttribute("data-key", "tab-" + page); b.append(image, text); return b;
+};
+const PAGES = ["today","plan","paths"];
+const pill = h("span", {class:"pill"});
+const nav = h("nav", {class:"nav"}, pill,
+  tab("today", "Heute", icon(h("s:path", {d:"M12 3v18"}), dot(5), dot(12), dot(19))),
+  tab("plan", "Plan", icon(h("s:rect", {x:4, y:5, width:16, height:15.5, rx:3}), h("s:path", {d:"M4 10h16M8.5 3v4M15.5 3v4"}))),
+  tab("paths", "Pfade", icon(block(3,16,18), block(5.5,9.5,13), block(8,3,8))));
+const tabs = [...nav.querySelectorAll("button")];
+const lensRow = () => h("span", {class:"tabrow"}, ...tabs.map(b => h("span", {}, ...[...b.childNodes].map(n => n.cloneNode(true)))));
+/* RINGS Ringe zu je RIM px um die Mitte (der letzte Eintrag), von außen nach innen */
+const RINGS = 8, RIM = 1.5;
+const rings = Array.from({length:RINGS + 1}, () => h("span", {}, lensRow()));
+const lens = h("span", {class:"lens", "aria-hidden":"true", hidden:""}, ...rings);
+nav.prepend(h("span", {class:"bar", "aria-hidden":"true"})); nav.append(lens);
+app.append(view, nav);
+/* Die Markierung: Position x (Mitte in der Leiste) und Abheben l hängen an Federn, jederzeit umlenkbar */
+const calm = matchMedia("(prefers-reduced-motion:reduce)");
+let x = null, vx = 0, l = 0, vl = 0, finger = null, settling = false, frame = 0, last = null;
+const cellW = () => (nav.offsetWidth - 8) / 3, center = i => 4 + cellW() * (i + .5);
+function aim(){
+  if (!finger) return center(PAGES.indexOf(ui.page));
+  const lo = center(0), hi = center(2), p = finger.x;
+  return p < lo ? lo - Math.min(10, (lo - p) * .25) : p > hi ? hi + Math.min(10, (p - hi) * .25) : p;
+}
+/* Pillenform als Pfad, für die Ringe und das Loch in den Reitern */
+function capsule(L, T, w, height){
+  const r = height / 2;
+  return "M" + (L + r) + " " + T + "H" + (L + w - r) + "A" + r + " " + r + " 0 0 1 " + (L + w - r) + " " + (T + height) + "H" + (L + r) + "A" + r + " " + r + " 0 0 1 " + (L + r) + " " + T + "Z";
+}
+function draw(){
+  const cell = cellW(), s = Math.min(1, Math.abs(vx) / 1400);
+  const w = cell * (1 + .15 * l) * (1 + .3 * s * l), height = (54 + 22 * l) * (1 - .15 * s * l), left = x - w/2, top = 31 - height/2, up = l > .005;
+  pill.style.transform = "translateX(" + (x - 4 - cell/2) + "px)";
+  pill.style.opacity = up ? Math.max(0, 1 - l * 2) : "";
+  nav.style.transform = up ? "scale(" + (1 + .03 * l) + ")" : "";
+  lens.hidden = !up; nav.classList.toggle("lift", up);
+  if (up) {
+    lens.style.cssText = "width:" + w + "px;height:" + height + "px;transform:translate(" + left + "px," + top + "px);--l:" + Math.min(1, l);
+    rings.forEach((ring, i) => {
+      /* außen 1:1, so schließt der Inhalt an die echten Reiter an; innen 1.2 */
+      const k = 1 + .2 * l * i / RINGS, d = i * RIM, row = ring.firstChild;
+      ring.style.clipPath = "path(evenodd,'" + capsule(d, d, w - 2*d, height - 2*d) + (i < RINGS ? capsule(d + RIM, d + RIM, w - 2*(d + RIM), height - 2*(d + RIM)) : "") + "')";
+      row.style.width = nav.offsetWidth + "px";
+      row.style.transform = "translate(" + (w/2 - k * x) + "px," + (height/2 - k * 31) + "px) scale(" + k + ")";
+    });
+  }
+  /* die echten Reiter bekommen ein Loch in Lupenform, sonst sieht man alles doppelt */
+  tabs.forEach(b => {
+    const L = left - b.offsetLeft, T = top - b.offsetTop;
+    b.style.clipPath = up ? "path(evenodd,'M-99 -99H999V999H-99Z" + capsule(L, T, w, height) + "')" : "";
+  });
+}
+function tick(now){
+  let dt = last == null ? 1/60 : Math.min((now - last) / 1000, 1/30);
+  last = now;
+  const to = aim(), [k, c] = finger ? [700, 48] : [380, 27];
+  if (settling && Math.abs(x - to) < 8) settling = false;
+  const up = finger || settling ? 1 : 0;
+  for (; dt > 0; dt -= 1/240) {
+    const d = Math.min(dt, 1/240);
+    vx += (k * (to - x) - c * vx) * d; x += vx * d;
+    vl += (420 * (up - l) - 41 * vl) * d; l += vl * d;
+  }
+  const rest = !settling && Math.abs(to - x) < .3 && Math.abs(vx) < 4 && Math.abs(up - l) < .004 && Math.abs(vl) < .05;
+  if (rest) { x = to; l = up; vx = vl = 0; last = null; }
+  draw();
+  frame = rest ? 0 : requestAnimationFrame(tick);
+}
+const wake = () => { frame ||= requestAnimationFrame(tick); };
+/* nach render(), Größenänderung: versteckt, neu oder ohne Bewegung sitzt die Pille sofort, sonst gleitet sie */
+function place(){
+  if (nav.hidden || x == null || calm.matches) {
+    cancelAnimationFrame(frame); frame = 0; last = finger = null; settling = false; vx = l = vl = 0;
+    if (nav.hidden) { x = null; lens.hidden = true; nav.style.transform = pill.style.opacity = ""; nav.classList.remove("lift"); tabs.forEach(b => b.style.clipPath = ""); return; }
+    x = center(PAGES.indexOf(ui.page)); draw();
+  } else wake();
+}
+/* Finger in Koordinaten der unvergrößerten Leiste */
+const local = e => { const r = nav.getBoundingClientRect(); return (e.clientX - r.left - r.width/2) * nav.offsetWidth / r.width + nav.offsetWidth/2; };
+let released = -1e9;
+nav.addEventListener("pointerdown", e => {
+  if (!e.isPrimary || e.button || calm.matches) return;
+  nav.setPointerCapture(e.pointerId); finger = {id:e.pointerId, x:local(e)}; wake();
+});
+nav.addEventListener("pointermove", e => { if (finger?.id === e.pointerId) { finger.x = local(e); wake(); } });
+const drop = e => {
+  if (finger?.id !== e.pointerId) return;
+  const i = Math.max(0, Math.min(2, Math.floor((local(e) - 4) / cellW())));
+  finger = null; settling = true; released = e.timeStamp; wake();
+  if (e.type === "pointerup") tabs[i].go();
+};
+nav.addEventListener("pointerup", drop); nav.addEventListener("pointercancel", drop);
+/* der Klick nach der Geste darf nicht noch einmal wechseln; Tastatur und VoiceOver (detail 0) gehen durch */
+nav.addEventListener("click", e => { if (e.detail && e.timeStamp - released < 400) e.stopPropagation(); }, true);
+addEventListener("resize", () => { x = null; place(); });
+/* sonst verschluckt iOS Safari den ersten Tipp nach dem Wegwischen eines Blatts */
+app.addEventListener("pointerdown", () => {});
+let sheetEl = null, sheetKey = null;
+/* Trainingsfenster: wächst aus der Tageskarte und zieht sich zum Reiter "Heute" zusammen.
+   Animiert werden nur #view selbst und Kopien daneben, render() darf also jederzeit dazwischen. */
+let layers = [], anims = [];
+function endZoom(){ anims.forEach(a => a.cancel()); layers.forEach(e => e.remove()); anims = []; layers = []; view.classList.remove("win"); }
+/* stumme Kopie ohne IDs und data-key; null bei reduzierter Bewegung */
+function snapshot(cls, ...els){
+  endZoom();
+  if (matchMedia("(prefers-reduced-motion:reduce)").matches) return null;
+  const c = h("div", {class:cls, "aria-hidden":"true", inert:""}, ...els.filter(Boolean).map(e => e.cloneNode(true)));
+  c.querySelector(".scrim")?.classList.add("closing"); /* die Kopie zählt nicht als offenes Blatt */
+  c.querySelectorAll("[id],[data-key]").forEach(e => { e.removeAttribute("id"); e.removeAttribute("data-key"); });
+  c.scroll = view.querySelector(".screen")?.scrollTop || 0;
+  c.sheetScroll = sheetEl?.firstChild.scrollTop || 0;
+  return c;
+}
+function layer(e, before){ app.insertBefore(e, before || null); layers.push(e); const sc = e.querySelector(".screen"); if (sc) sc.scrollTop = e.scroll; const sh = e.querySelector(".sheet"); if (sh) sh.scrollTop = e.sheetScroll; }
+function move(e, frames, extra){ const a = e.animate(frames, {duration:650, easing:"cubic-bezier(.4,0,.1,1)", fill:"forwards", ...extra}); anims.push(a); return a; }
+/* clip-path von Rechteck r bis Vollbild; s gleicht die Skalierung aus, damit der Ausschnitt auf r liegt */
+function frames(r, radius, scale){
+  const a = app.getBoundingClientRect(), W = a.width, H = a.height;
+  return [0, .9, 1].map(p => {
+    const s = scale + (1 - scale) * p, mix = (from, to) => from + (to - from) * p;
+    const x = v => W/2 + (v - W/2) / s, y = v => H/2 + (v - H/2) / s;
+    const l = mix(r.left - a.left, 0), t = mix(r.top - a.top, 0), rt = mix(r.right - a.left, W), b = mix(r.bottom - a.top, H);
+    const edge = p === 1 ? [0,0,0,0] : [y(t), W - x(rt), H - y(b), x(l)];
+    return {offset:p, clipPath:"inset(" + edge.map(v => v + "px").join(" ") + " round " + (p === 1 ? 0 : p ? 32 : radius / s) + "px)", transform:"scale(" + s + ")", backgroundColor:p === 1 ? "#000" : p ? "#1c1c1e" : "#141416"}; /* Start in Kartenfarbe, dann heller als der Grund, sonst sieht man das Fenster nicht wachsen */
+  });
+}
+const AWAY = {transform:"scale(.88)", filter:"brightness(.45)"}, HERE = {transform:"none", filter:"none"};
+function zoomIn(r, behind, copy, then){
+  view.classList.add("win"); layer(behind, view); layer(copy);
+  move(view, frames(r, 28, .92), {fill:"none"}).onfinish = () => { endZoom(); then(); };
+  move(behind, [HERE, AWAY]);
+  /* nacheinander statt übereinander, sonst stehen zwei Texte ineinander */
+  move(copy, [{opacity:1}, {opacity:0}], {duration:160, easing:"linear"});
+  move(view.firstChild, [{opacity:0}, {opacity:0, offset:.3}, {opacity:1}], {duration:340, easing:"linear", fill:"none"});
+}
+function zoomOut(win){
+  layer(win);
+  const to = nav.querySelector('[data-page="today"]').getBoundingClientRect();
+  /* Inhalt schrumpft gleichmäßig mit, oben bündig: nur ein Ausschnitt wäre Schwarz auf Schwarz und unsichtbar */
+  const a = app.getBoundingClientRect(), k = to.width / a.width;
+  move(win, [0, .1, 1].map(p => {
+    const s = 1 + (k - 1) * p, height = a.height + (to.height - a.height) * p;
+    return {offset:p, transform:"translate(" + (to.left - a.left) * p + "px," + (to.top - a.top) * p + "px) scale(" + s + ")",
+      clipPath:"inset(0px 0px " + (a.height - height / s) + "px 0px round " + (p === 1 ? 27 / s : p ? 32 : 0) + "px)", backgroundColor:p ? "#1c1c1e" : "#000"};
+  })).onfinish = endZoom;
+  move(win, [{opacity:1}, {opacity:1, offset:.3}, {opacity:0}], {easing:"linear"});
+  move(view, [AWAY, HERE], {fill:"none"});
+}
+
+/* das Blatt bleibt beim Neuzeichnen stehen, damit es nicht neu hereingleitet */
+function syncSheet(){
+  const key = S.manual != null ? "hand" + S.manual : S.phase === "result" ? "result" : ui.sheet;
+  if (key === sheetKey) return false;
+  sheetEl?.remove(); sheetKey = key;
+  const [kind, a, b] = (key || "").split(":");
+  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : resultSheet();
+  if (sheetEl) {
+    app.append(sheetEl);
+    const box = sheetEl.firstChild;
+    if (sheetEl.close) box.style.touchAction = box.scrollHeight > box.clientHeight ? "pan-y" : "none";
+  }
+  return true;
+}
+function setupScreen(){
+  const feld = h("input", {type:"password", class:"feld glass", autocomplete:"off", autocapitalize:"off", spellcheck:"false", "aria-label":"Schlüssel", placeholder:"Schlüssel"});
+  const meldung = h("p", {class:"sec center", role:"status"});
+  const TEXT = {
+    "kein-zugriff":"Kein Zugriff auf statik-daten. Wähle beim Schlüssel genau dieses Repo aus.",
+    "nur-lesen":"Der Schlüssel darf nur lesen. Stell Contents auf „Read and write“.",
+    "token-ungueltig":"Der Schlüssel ist ungültig oder abgelaufen.",
+    offline:"Keine Verbindung. Versuch es gleich noch einmal.",
+    fehler:"Das hat nicht geklappt. Versuch es später noch einmal."
+  };
+  const verbinden = async () => {
+    if (knopf.disabled) return;
+    let zurueck;
+    try { zurueck = tokenSetzen(feld.value); } catch { meldung.textContent = "Das ist kein passender Schlüssel. Er beginnt mit github_pat_."; return; }
+    knopf.disabled = true; meldung.textContent = "Verbinde …";
+    let r = await verbindungPruefen();
+    if (r === "ok") {
+      const geladen = await planLaden(pruefen);
+      if (geladen.plan && !geladen.fehler) {
+        const t = await trainingsLaden();
+        feld.value = ""; plan = geladen.plan; trainings = t.trainings; schluessel = false; ui.setup = false; laden(); abgleichen(); return;
+      }
+      r = "fehler";
+    }
+    zurueck(); knopf.disabled = false; meldung.textContent = TEXT[r] ?? TEXT.fehler;
+  };
+  const knopf = btn("main", "Verbinden", verbinden);
+  feld.addEventListener("keydown", e => { if (e.key === "Enter") verbinden(); });
+  /* iOS: die App vom Home-Bildschirm hat einen eigenen Speicher, ein Schlüssel im Safari-Tab hilft ihr nicht */
+  const imTab = navigator.standalone === false && navigator.maxTouchPoints > 0;
+  return h("div", {class:"screen setup"}, h("h2", {}, "Statik verbinden"),
+    imTab ? P("sec", "Leg Statik zuerst auf den Home-Bildschirm: Teilen, dann „Zum Home-Bildschirm“. Öffne sie von dort und verbinde sie erst dann. Was du hier in Safari einträgst, sieht die App nicht.") : null,
+    P("sec", "Füge den Schlüssel ein, den du auf GitHub für statik-daten erzeugt hast. Er bleibt auf diesem Gerät."),
+    feld, knopf, meldung, plan ? btn("toggle glass", "Zurück", () => { ui.setup = false; laden(); }) : null);
+}
+function render(){
+  /* Neues vom Abgleich wartet, bis nichts mehr offen ist */
+  if (neuStand && plan && !training() && !sheetEl && !ui.sheet && !ui.setup) { neuStand = false; return laden(); }
+  ui.tick = ui.rest = ui.count = ui.mounted = null;
+  const scroll = view.querySelector(".screen")?.scrollTop || 0;
+  const hold = S.phase === "countdown" || S.phase === "holding" || S.phase === "result";
+  view.replaceChildren(ui.setup ? setupScreen() : hold ? holdScreen() : home());
+  nav.hidden = ui.setup || hold || training();
+  tabs.forEach(b => b.dataset.page === ui.page ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  place();
+  const opened = syncSheet();
+  view.inert = nav.inert = !!sheetEl;
+  const sc = view.querySelector(".screen"); if (sc) sc.scrollTop = scroll;
+  ui.mounted && ui.mounted();
+  /* Fokus: ins neue Blatt, danach zurück zum Auslöser. Auf die Hauptaktion nur per Tastatur, sonst trüge sie nach einem Neustart einen Rahmen */
+  let target = null;
+  if (sheetEl) { if (opened) target = document.body.dataset.kb && sheetEl.querySelector(".main") || sheetEl.firstChild; }
+  else if (ui.back) { target = app.querySelector('[data-key="' + ui.back + '"]'); ui.back = null; }
+  else if (document.activeElement === document.body && document.body.dataset.kb) target = view.querySelector(".startbtn,.main,.tap");
+  target?.focus({preventScroll:true});
+  persist();
+}
+/* Zustand für heute aus Plan und Trainings */
+function laden(){
+  stop(); heute = ortsdatum();
+  if (!plan) { ui.setup = true; STEPS = []; S = fresh(); return render(); }
+  DAY = tagAm(heute); STEPS = DAY.schritte || []; T = trainingAm(heute) ?? null; S = fresh();
+  if (T?.ende && !DAY.frei) {
+    S.started = S.finished = true;
+    if (T.ende === "schmerz") S.aborted = letzteZeile();
+    S.step = T.ende === "vorzeitig" ? ersterOffen() : STEPS.length;
+  }
+  ui.week = clampWeek(ui.week);
+  render();
+}
+/* Schließen mitten im Training: höchstens 4 Stunden lang geht es im Trainingsfenster weiter */
+function fortsetzen(){
+  let z = null;
+  try { z = JSON.parse(localStorage.getItem(SITZUNG)); } catch {}
+  if (!z) return false;
+  const t = z.training;
+  /* ein offenes Ergebnis verfällt nicht */
+  if (!plan || !(z.raw != null || !abgelaufen(t)) || !["fertig", null].includes(t.ende)) { forget(); return false; }
+  T = t; heute = t.datum; merkeTraining(T); STEPS = z.schritte; DAY = {...tagAm(heute), frei:false, schritte:STEPS};
+  S = {...fresh(), started:true, step:z.step, set:z.set, ticks:z.ticks, restEnd:z.restEnd};
+  if (z.raw != null) { S.raw = z.raw; S.secs = z.secs ?? Math.max(0, Math.floor(z.raw - EXIT())); S.clean = z.clean ?? true; S.phase = "result"; }
+  else if (S.restEnd > Date.now()) pausieren();
+  render(); wach();
+  return true;
+}
+let zuletzt = 0, laeuft = false;
+async function abgleichen(){
+  if (laeuft) return;
+  laeuft = true; zuletzt = Date.now();
+  try {
+    const hatte = !!plan, vorher = JSON.stringify([plan, trainings]);
+    const offen = verloren;
+    if (offen) await trainingSpeichern(offen).then(() => { if (verloren === offen) verloren = null; }, () => {});
+    const a = await warteschlangeSenden(), b = await planLaden(pruefen), c = await trainingsLaden();
+    schluessel = [a, b, c].some(r => schluesselFehler(r.fehler));
+    plan = b.plan ?? plan; trainings = c.trainings;
+    if (verloren) merkeTraining(verloren);
+    if (training()) merkeTraining(T);
+    if (vorher !== JSON.stringify([plan, trainings])) neuStand = true;
+    if (!hatte && plan) { ui.setup = false; ui.week = clampWeek(weekNow()); }
+    if (neuStand && plan && !training() && !sheetEl && !ui.setup) render(); else if (offen && !verloren) zeichneStand(); else zeigeStand();
+  } catch {} finally { laeuft = false; }
+}
+addEventListener("online", abgleichen);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (training() && S.phase !== "result" && abgelaufen(T)) {
+    stop(); forget(); schlaf(); ui.sheet = null; laden(); zuletzt = 0;
+  } else if (training()) wach();
+  else if (!ui.setup && ortsdatum() !== heute) { ui.sheet = null; laden(); zuletzt = 0; }
+  if (Date.now() - zuletzt > 60000) abgleichen();
+});
+addEventListener("keydown", e => { document.body.dataset.kb = "1"; if (e.key === "Escape") sheetEl?.close?.(); });
+
+/* wirft, wenn die App mit diesem Plan nicht zeichnen könnte */
+function pruefen(p){
+  const bekannt = s => !s.figur || Object.hasOwn(POSE, s.figur);
+  const tage = Array.from({length:56}, (_,i) => tagesplan(p, [], plusTage(p.start, i), p.start));
+  streak(p, [], plusTage(p.start, 55));
+  const { abzug_sekunden, satzpause_sekunden, startwert: sw, steigern, pause, schmerz, streak: serie } = p.regeln;
+  const zahlen = [abzug_sekunden, satzpause_sekunden, sw.anteil_der_testzeit, sw.hoechstens, steigern.alle_saetze_sauber, steigern.nicht_geschafft_in_folge, steigern.dann,
+    pause.ab_tagen, pause.faktor, schmerz.in_folge_bis_pause, schmerz.pause_tage, schmerz.wieder_hoch_nach_trainings, schmerz.wieder_hoch_faktor, schmerz.ziel_ohne_test, serie.start, serie.auftauen_nach_tagen];
+  const gut = tage.every(t => (t.schritte ?? []).every(bekannt)) && zahlen.every(Number.isFinite)
+    && Object.values(p.pfade).every(({aktuell, stufen}) => stufen[aktuell]
+      && stufen.every(s => typeof s.name === "string" && Number.isFinite(s.aufstieg.sekunden) && Object.hasOwn(POSE, s.figur)));
+  if (!gut) throw new Error("Plan unvollständig");
+}
+function aufbauen(mitSitzung){
+  ({plan, trainings} = zwischenstand());
+  heute = ortsdatum();
+  if (plan) ui.week = clampWeek(weekNow());
+  if (!(mitSitzung && fortsetzen())) laden();
+}
+/* ein kaputter Zwischenstand darf den Abgleich nicht verhindern, der ihn heilt */
+try { aufbauen(true); } catch {
+  try { aufbauen(false); } catch { plan = null; trainings = []; laden(); }
+}
+abgleichen();
+navigator.serviceWorker?.register("sw.js").catch(() => {});
