@@ -43,7 +43,7 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 
 /* result sheet */
 #view{position:absolute;inset:0}
-.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);z-index:20;display:flex;align-items:flex-end;animation:fade .4s;transition:background-color .4s}
+.scrim{position:absolute;inset:0;padding-bottom:var(--tastatur,0px);background:rgba(0,0,0,.55);z-index:20;display:flex;align-items:flex-end;animation:fade .4s;transition:background-color .4s}
 .scrim.closing{pointer-events:none}
 @keyframes fade{from{background:transparent}}
 @keyframes up{from{transform:translateY(100%)}}
@@ -90,6 +90,9 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 .hilfe::after{content:"";position:absolute;inset:-12px}
 .fest{white-space:nowrap}
 .detail .hilfe{margin-right:-30px}
+/* der Knopf nimmt den freien Platz unter "Geschafft.", die Figur gibt den Rest ab: die Türme bleiben stehen */
+.detail .pillen{justify-content:center;margin-top:4px}
+.detail p.sec:has(+.pillen){min-height:0}
 .sheet>.figbox{height:170px;flex:none;position:relative;container-type:size}
 @media (max-height:700px){.sheet>.figbox{height:130px}}
 .punkt{position:absolute;width:44px;height:44px;transform:translate(-50%,-50%);border-radius:50%}
@@ -128,6 +131,15 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 .row.quiet .num{font-weight:400}
 .meta{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:var(--faint)}
 .meta button{padding:0 8px;color:var(--sec)}
+/* kleiner Knopf für Angaben neben dem Training, Tippfläche 44 px. "button." damit er auch in .meta gilt */
+button.pille{position:relative;min-height:36px;padding:0 14px;border-radius:999px;font-size:14px;color:#fff}
+.pille::after{content:"";position:absolute;inset:-4px 0}
+.pillen{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+button.pille{white-space:nowrap}
+.pille:disabled{opacity:.45;cursor:default}
+.sheet .big.zahl .num{font-size:56px}
+.big.zahl[inert]{opacity:.3}
+.klein{font-size:13px}
 /* Die Glasfläche ist ein eigenes Kind: hätte .nav selbst backdrop-filter, sähen Kinder den Seiteninhalt nicht */
 .nav{position:absolute;left:21px;right:21px;bottom:max(14px, env(safe-area-inset-bottom));max-width:340px;height:62px;margin:0 auto;padding:4px;display:flex;z-index:5;border-radius:999px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .nav .bar{position:absolute;inset:0;border-radius:999px;background:rgba(36,36,40,.45);-webkit-backdrop-filter:blur(6px) saturate(160%) brightness(.7);backdrop-filter:blur(6px) saturate(160%) brightness(.7);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 0 0 1px rgba(255,255,255,.1),0 8px 24px rgba(0,0,0,.5)}
@@ -220,6 +232,8 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 .brick.current span{background:#000;color:#fff;box-shadow:inset 0 0 0 2px #fff}
 .brick[aria-pressed=true] span{outline:2px solid #fff;outline-offset:2px}
 @media (max-height:760px){.detail .figbox{height:140px}}
+.detail:has(.pillen) .figbox{height:156px}
+@media (max-height:760px){.detail:has(.pillen) .figbox{height:116px}}
 @media (max-height:700px){.today{padding-top:calc(8px + env(safe-area-inset-top))}.timeline{margin-top:4px}.tile{padding:10px 14px;margin:2px 0 6px}.row.quiet>div{padding:8px 0}}
 .row:not(.quiet) .min{color:#fff}
 .setrow.versuch{grid-template-columns:auto 1fr 44px}
@@ -228,6 +242,48 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 .feld{width:100%;min-height:56px;border-radius:999px;padding:0 20px;font:inherit;color:#fff;border:0}
 .screen.setup{gap:14px;justify-content:center}
 .meta.stand{margin-top:auto;padding-top:8px}
+/* einrichtung */
+h1{font-size:40px;line-height:1.1}
+.main:disabled{background:var(--glass);color:var(--faint);cursor:default}
+.quietbtn{display:block;width:100%;color:var(--sec);font-size:15px;flex:none}
+.einrichtung{position:absolute;inset:0;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom))}
+.top{display:flex;align-items:center;gap:8px;min-height:44px;flex:none}
+.top .arrow,.top .gap{width:44px;flex:none}
+.top .arrow svg,.planday svg{width:8px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.progress{flex:1;height:3px;border-radius:2px;background:var(--glass);margin-right:44px}
+.progress i{display:block;height:100%;border-radius:2px;background:#fff}
+.ebody{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:14px;padding:12px 2px}
+.ebody>*{flex:none}
+.foot{flex:none;display:flex;flex-direction:column;gap:4px;padding-top:8px}
+.einrichtung.next .ebody{animation:ein .25s ease-out}.einrichtung.prev .ebody{animation:zurueck .25s ease-out}
+@keyframes ein{from{transform:translateX(24px);opacity:0}}
+@keyframes zurueck{from{transform:translateX(-24px);opacity:0}}
+.hero{height:min(32vh,260px)}
+.pick{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border-radius:22px;padding:10px 14px;min-height:96px}
+.pick>span:first-child{flex:1}
+.pick strong{display:block;font-size:20px}
+.pick small{display:block;font-size:13px;color:var(--sec)}
+.pick .figbox{width:104px;height:76px;flex:none;opacity:.6}
+.pick[aria-pressed=true]{background:rgba(255,255,255,.2);box-shadow:inset 0 0 0 2px #fff}
+.pick[aria-pressed=true] .figbox{opacity:1}
+.pick.slim{min-height:64px}
+.count{display:flex;align-items:center;gap:6px;min-height:56px}
+.count>span:first-child{flex:1;font-size:19px}
+.count .num{width:48px;text-align:center;font-size:28px}
+.count .round{width:48px;height:48px;font-size:26px;flex:none}
+.dayline{display:flex;align-items:center;gap:8px;min-height:52px;flex:none;border-radius:22px;padding:4px 8px 4px 14px}
+.dayline .flip{flex:1;text-align:left;align-self:stretch}
+.dayline .flip[aria-pressed=false]{color:var(--faint)}
+.dayline .kind{padding:0 16px;border-radius:999px;background:rgba(255,255,255,.14);font-size:15px}
+.dayline input{width:170px;min-height:44px;border-radius:999px;border:0;padding:0 16px;font:inherit;color:#fff;background:rgba(255,255,255,.14)}
+.ebody .week{margin-top:0;display:flex;flex-direction:column;gap:4px;flex:none}
+.day.planday{grid-template-columns:44px 1fr 12px;min-height:56px;flex:none}
+.day.planday.free{min-height:32px}
+.wrap{display:flex;flex-wrap:wrap;gap:8px}
+.wrap button{border-radius:999px;padding:0 16px;background:rgba(255,255,255,.14)}
+.wrap button:disabled{color:var(--faint);background:var(--glass);cursor:default}
+.row.blass>div{opacity:.45}
+@media (max-height:700px){.pick{min-height:84px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 </style>
 </head>

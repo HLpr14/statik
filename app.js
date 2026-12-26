@@ -1,8 +1,12 @@
 // Oberfläche von Statik: Plan und Trainings kommen zur Laufzeit, die Regeln aus regeln.js.
-import { tokenSetzen, tokenLoeschen, verbindungPruefen, planLaden, trainingsLaden, trainingSpeichern, warteschlangeSenden, zwischenstand } from "./speicher.js";
-import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, zeile } from "./regeln.js";
+import { tokenSetzen, tokenLoeschen, verbindungPruefen, planLaden, trainingsLaden, trainingSpeichern, warteschlangeSenden, zwischenstand, istLokal, hatSchluessel, einrichtungLesen, einrichtungSpeichern, einrichtungKaputt, sicherungErstellen, sicherungEinlesen, HOECHSTENS } from "./speicher.js";
+import { aendern } from "./freunde.js";
+import { einrichtungsAblauf, standZaehler } from "./einrichtung.js";
+import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, zeile, offeneVideos, ausblick, klimmzugFrage, ueberspringen, testReicht } from "./regeln.js";
 
 const SITZUNG = "statik.sitzung", STUNDEN = 4 * 36e5;
+/* gesetzt, solange der Schlüssel noch nie geprüft wurde */
+const UNGEPRUEFT = "statik.ungeprueft";
 let plan, trainings, heute, DAY, STEPS = [], T = null;
 const EXIT = () => plan.regeln.abzug_sekunden; /* Sekunden von "raus aus der Übung" bis zum Tippen */
 const PAUSE = () => plan.regeln.satzpause_sekunden;
@@ -27,7 +31,9 @@ const warmStep = s => s.art === "aufwaermen";
 const testStep = s => s.art === "test";
 const art = s => testStep(s) ? "test" : "satz";
 const anzahl = s => testStep(s) ? s.versuche : s.saetze;
-const bester = (s, t) => (t?.saetze || []).filter(x => x.art === "test" && x.skill === s.skill && x.stufe === s.stufe).reduce((a,b) => a && a.sekunden >= b.sekunden ? a : b, null);
+/* nach der Videoprüfung zählt nur die saubere Zeit */
+const bester = (s, t) => (t?.saetze || []).filter(x => x.art === "test" && x.skill === s.skill && x.stufe === s.stufe)
+  .map(x => ({...x, sekunden:Math.min(x.sekunden, t.videos?.[x.uebung]?.sauber_bis ?? Infinity)})).reduce((a,b) => a && a.sekunden >= b.sekunden ? a : b, null);
 function eintraege(s, t = T){
   const r = [];
   for (const x of t?.saetze || []) if (x.uebung === s.name && x.art === art(s)) r[x.nr - 1] = x;
@@ -41,17 +47,24 @@ function zielVon(s){
   return b ? startwert(plan, b.sekunden) : null;
 }
 const offen = s => { const r = eintraege(s); let k = 0; while (k < anzahl(s) && r[k]) k++; return k; };
-const voll = s => warmStep(s) || (testStep(s) ? eintraege(s).some(x => x) : offen(s) >= s.saetze);
-const komplett = () => STEPS.every(voll);
+/* bedingte Tests, deren leichtere Stufe nicht gereicht hat */
+const entfaellt = i => ueberspringen(plan, STEPS, i, T?.saetze || []);
+const voll = s => warmStep(s) || (testStep(s) ? eintraege(s).some(x => x) || entfaellt(STEPS.indexOf(s)) : offen(s) >= s.saetze);
+/* noch ein Versuch offen, von dem die nächste Stufe abhängt */
+const offenerTest = () => { const s = STEPS[S.step], n = STEPS[S.step + 1]; return !!n?.bedingt && n.skill === s.skill && offen(s) < s.versuche; };
+const komplett = () => STEPS.every(voll) && !offenerTest();
 const ersterOffen = () => { const i = STEPS.findIndex(s => !voll(s)); return i < 0 ? STEPS.length : i; };
 const zaehlt = steps => steps.some(s => !warmStep(s));
 const testName = s => s.stufe.replaceAll(" ", "-") + "-Test";
+const nurTest = d => d.schritte.some(testStep) && !d.schritte.some(s => s.art === "halten");
 /* an Trainingstagen stünde der Test sonst unter demselben Namen wie die Sätze danach */
-const titel = (s, steps = STEPS) => testStep(s) && steps.some(x => x.art === "halten") ? testName(s) : s.name;
+const titel = (s, steps = STEPS) => testStep(s) && steps.some(x => x.art === "halten" && x.skill === s.skill) ? testName(s) : s.name;
 const figName = s => testStep(s) ? s.figur ?? "hollow" : s.figur;
 
 /* state */
-let S, ui = {page:"today", sheet:null, back:null, week:0, slide:"", setup:false}, raf = 0, iv = 0, lock = null, schluessel = false, verloren = null, neuStand = false;
+let S, ui = {page:"today", sheet:null, back:null, week:0, slide:"", setup:false}, raf = 0, iv = 0, lock = null, schluessel = false, datenFehler = null, neuStand = false;
+/* was sich nicht speichern ließ, je Tag */
+const verloren = new Map();
 const fresh = () => ({started:false, step:0, set:0, ticks:STEPS.map(s => (s.uebungen || []).map(() => false)), phase:"ready", count:5, t0:0, secs:0, clean:true, raw:0, rest:0, restEnd:0, manual:null, aborted:null, finished:false});
 const stop = () => { cancelAnimationFrame(raf); clearInterval(iv); };
 const done = () => S.step >= STEPS.length;
@@ -61,12 +74,17 @@ const cur = () => STEPS[Math.min(S.step, STEPS.length - 1)];
 const elapsed = () => S.phase === "holding" ? (performance.now() - S.t0) / 1000 : 0;
 const say = t => { document.getElementById("sr").textContent = t; };
 /* laufendes Training überlebt Schließen */
-function persist(){
-  if (!T || !training()) return;
-  try { localStorage.setItem(SITZUNG, JSON.stringify({training:T, step:S.step, set:S.set, ticks:S.ticks, restEnd:S.phase === "rest" ? S.restEnd : 0, raw:S.phase === "result" ? S.raw : null, secs:S.secs, clean:S.clean, schritte:STEPS})); } catch {}
+function persist(zu = false){
+  if (!T || !zu && !training()) return;
+  try { localStorage.setItem(SITZUNG, JSON.stringify({training:T, step:S.step, set:S.set, ticks:S.ticks, restEnd:S.phase === "rest" ? S.restEnd : 0, raw:S.phase === "result" ? S.raw : null, secs:S.secs, clean:S.clean, schritte:STEPS, zu})); } catch {}
 }
 const abgelaufen = t => !(Date.now() - Date.parse(t?.beginn) <= STUNDEN);
 const forget = () => localStorage.removeItem(SITZUNG);
+/* die Sitzung ist bis zum Speichern die letzte Kopie auf dem Gerät */
+function vergiss(datum){
+  if (training() && T.datum === datum) return;
+  try { if (JSON.parse(localStorage.getItem(SITZUNG))?.training.datum === datum) forget(); } catch {}
+}
 const wach = () => navigator.wakeLock?.request("screen").then(x => { lock = x; if (!training()) x.release(); }).catch(() => {});
 const schlaf = () => { lock?.release().catch(() => {}); lock = null; };
 function start(){
@@ -87,22 +105,43 @@ function halt(){
 function cancel(){ if (S.phase !== "countdown" || S.count >= 5) return; stop(); S.phase = "ready"; render(); }
 /* Eintrag von Hand ist keine Phase: eine laufende Pause läuft darunter weiter */
 function enter(i){ S.manual = i; ui.back = "set" + i; render(); }
-function weiter(){ S.step++; S.set = !done() && !warmStep(cur()) ? offen(cur()) : 0; }
+function weiter(){ do S.step++; while (!done() && entfaellt(S.step)); S.set = !done() && !warmStep(cur()) ? offen(cur()) : 0; }
 function eintragen(i, entry){
   const s = cur(), id = s.name + "/" + art(s) + "/" + (i + 1);
   const satz = {id, geaendert:jetzt(), uebung:s.name, skill:s.skill ?? null, stufe:s.stufe ?? null, leichter:!!s.leichter, art:art(s), nr:i + 1, ziel:testStep(s) ? null : zielVon(s), ...entry};
   T.saetze = [...T.saetze.filter(x => x.id !== id), satz];
 }
-/* Speichern darf das Training nie aufhalten */
-function speichern(){
-  T.geaendert = jetzt(); merkeTraining(T); persist();
-  const t = T;
+/* wirft trainingSpeichern sofort, wird daraus ein abgelehntes Promise */
+const ablegen = t => new Promise(ja => ja(trainingSpeichern(t)));
+/* ein liegengebliebenes Training noch einmal speichern, erst dann gehen seine Kopien */
+const nachholen = t => ablegen(t).then(() => { if (verloren.get(t.datum) === t) { verloren.delete(t.datum); vergiss(t.datum); } }, () => {});
+/* Speichern darf das Training nie aufhalten. Ergibt, ob es auf dem Gerät liegt */
+function speichern(t = T, neu = true){
+  if (neu) t.geaendert = jetzt();
+  merkeTraining(t); persist();
   const gemeldet = r => {
     if (schluesselFehler(r.fehler)) schluessel = true; else if (!r.fehler) schluessel = false;
-    if (verloren === t) { verloren = null; zeichneStand(); } else zeigeStand();
+    if (istLokal()) datenFehler = zwischenstand().fehler;
+    if (verloren.delete(t.datum)) zeichneStand(); else zeigeStand();
+    return true;
   };
-  try { trainingSpeichern(t).then(gemeldet, () => { verloren = t; zeichneStand(); }); } catch {}
+  return ablegen(t).then(gemeldet, () => { verloren.set(t.datum, t); zeichneStand(); return false; });
 }
+/* Training zu: die Sitzung geht erst, wenn es gespeichert ist */
+function abschliessen(gespeichert){
+  const {datum} = T;
+  persist(true);
+  gespeichert.then(ja => ja && vergiss(datum));
+}
+/* Angaben neben den Sätzen: krank, Video, Klimmzüge. Eine Datei dafür entsteht erst hier */
+function ergaenzen(datum, felder){
+  const t = (datum === heute && T) || trainingAm(datum) || {datum, art:DAY.art ?? "training", beginn:jetzt(), ende:null, saetze:[]};
+  Object.assign(t, felder);
+  if (datum === heute) T = t;
+  speichern(t);
+}
+/* nach so einer Angabe wird der Tag neu berechnet, im Training nur neu gezeichnet */
+const angabeZu = () => { ui.sheet = null; training() ? render() : laden(); };
 /* im Training steht der Speicherfehler in der Seite, sie wird dafür neu gezeichnet, nie beim Halten */
 const zeichneStand = () => { if (training() && S.phase !== "countdown" && S.phase !== "holding") render(); else zeigeStand(); };
 function pausieren(){
@@ -118,20 +157,22 @@ function save(entry){
   const i = S.manual ?? S.set, step = S.step;
   eintragen(i, entry); S.manual = null;
   const next = offen(cur());
-  if (next >= anzahl(cur())) weiter(); else S.set = next;
+  const reichtSchon = testStep(cur()) && plan.regeln.einstieg && testReicht(plan, cur(), entry.sekunden);
+  if (next >= anzahl(cur()) || reichtSchon) weiter(); else S.set = next;
   if (komplett()) T.ende = "fertig";
-  speichern();
-  if (abgelaufen(T)) { forget(); schlaf(); laden(); return; }
+  const gespeichert = speichern();
+  if (abgelaufen(T)) { abschliessen(gespeichert); schlaf(); laden(); return; }
   if (done() || warmStep(STEPS[S.step]) && S.step !== step) { S.phase = "ready"; render(); return; } /* keine Pause vor dem Aufwärmen */
   S.restEnd = Date.now() + PAUSE() * 1000; pausieren(); render();
 }
 function reicht(){
   weiter();
+  if (plan.regeln.einstieg && done() && komplett()) { T.ende = "fertig"; speichern(); }
   if (done() || warmStep(cur())) skip(); else render(); /* eine laufende Pause läuft bei der nächsten Übung weiter */
 }
 function beenden(ende){
   stop(); S.finished = true; S.phase = "ready"; S.manual = null; ui.sheet = null;
-  T.ende = ende; if (ende === "fertig") S.step = STEPS.length; speichern(); forget(); schlaf();
+  T.ende = ende; if (ende === "fertig") S.step = STEPS.length; abschliessen(speichern()); schlaf();
 }
 /* die letzte Zeile mit einem Eintrag: alles danach entfällt */
 const letzteZeile = () => Math.max(0, STEPS.findLastIndex(s => !warmStep(s) && eintraege(s).some(x => x && !x.vonTest)));
@@ -145,7 +186,7 @@ const ANDERES = "Etwas anderes";
 function wehSheet(){
   const wahl = new Map();
   const dazu = (uebung, x) => wahl.set(uebung, {uebung, skill:x.skill ?? null, stufe:x.stufe ?? null, leichter:!!x.leichter});
-  for (const s of STEPS) if (!warmStep(s) && !wahl.has(s.name)) dazu(s.name, s);
+  STEPS.forEach((s,i) => { if (!warmStep(s) && !wahl.has(s.name) && !entfaellt(i)) dazu(s.name, s); });
   for (const x of T.saetze) if (!wahl.has(x.uebung) && x.uebung !== ANDERES) dazu(x.uebung, x);
   dazu(ANDERES, {});
   const neueste = T.saetze.reduce((a,b) => a && a.geaendert > b.geaendert ? a : b, null);
@@ -181,12 +222,71 @@ const setCount = () => STEPS.reduce((n,s,i) => s.art === "halten" ? [n[0] + resu
 function endSheet(){
   const after = DAY.danach, [made, total] = setCount(), left = total - made;
   const fehlt = STEPS.filter(s => testStep(s) && !voll(s)).map(s => s.name);
+  if (offenerTest() && !fehlt.length) fehlt.push(cur().name);
   return sheet("Training beenden", [
-    h("h3", {}, "Schon weiter mit " + after + "?"),
+    h("h3", {}, after ? "Schon weiter mit " + after + "?" : "Schon beenden?"),
     P("sec", (left === 1 ? "1 Satz fehlt noch." : left ? "Es fehlen noch " + left + " Sätze." : new Intl.ListFormat("de").format(fehlt) + (fehlt.length === 1 ? " fehlt noch." : " fehlen noch.")) + " Das Training in der App ist damit für heute beendet."),
     btn("main", "Weiter trainieren", () => sheetEl.close()),
     btn("toggle glass", "Trotzdem beenden", finish)
   ], () => { ui.sheet = null; render(); });
+}
+function krankSheet(){
+  const {nach_fieber_tage, faktor} = plan.regeln.pause, meldung = T?.krank;
+  const melden = krank => () => { ergaenzen(heute, {krank}); sheetEl.close(); };
+  return sheet("War krank", [
+    h("h3", {}, "War krank"), P("sec", "Wann hattest du zuletzt Fieber?"),
+    h("div", {}, ...[["Heute", heute], ["Gestern", plusTage(heute, -1)], ["Länger her oder gar nicht", null]].map(([text, fieber]) =>
+      btn("tick-row", text, melden({fieber}), {"aria-pressed":String(!!meldung && meldung.fieber === fieber)}))),
+    P("sec klein", "Beim nächsten Training sind es in jedem Skill " + Math.round((1 - faktor) * 100) + "\u00a0% weniger Haltezeit. Nach Fieber geht es frühestens " + nach_fieber_tage + "\u00a0Tage nach dem letzten Fiebertag weiter."),
+    meldung ? btn("toggle glass", "Zurücknehmen", melden(null)) : null
+  ], angabeZu);
+}
+const videoText = v => !v ? "Video prüfen" : !v.haken ? "Nicht gefilmt" : v.sauber_bis == null ? "Video: alles sauber" : "Video: sauber bis " + v.sauber_bis + "\u00a0s";
+const videoPille = (datum, uebung, {text, back, ...extra} = {}) => {
+  const key = "video" + datum + uebung;
+  return btn("pille glass", text ?? videoText(trainingAm(datum)?.videos?.[uebung]), () => openSheet("video:" + datum + ":" + uebung, back ?? key), {"data-key":key, ...extra});
+};
+/* Zahl mit − und +, etwa: "Eine Sekunde weniger" */
+function zaehler(start, max, einheit, eines){
+  let wert = start;
+  const n = h("span", {class:"num"}, String(wert));
+  const change = d => () => { wert = Math.max(0, Math.min(max, wert + d)); n.textContent = wert; };
+  const box = h("div", {class:"big zahl"}, btn("round glass", "−", change(-1), {"aria-label":eines + " weniger"}), h("span", {}, n, einheit ? h("span", {class:"sec"}, " " + einheit) : null), btn("round glass", "+", change(1), {"aria-label":eines + " mehr"}));
+  box.wert = () => wert;
+  return box;
+}
+function klimmzugSheet(){
+  const f = klimmzugFrage(plan, trainings, heute);
+  const zahl = zaehler(T.klimmzuege ?? f.letzte ?? f.verbessert, 50, null, "Einen Klimmzug");
+  return sheet("Klimmzüge", [
+    h("h3", {}, "Klimmzüge"), P("sec", "Wie viele saubere im ersten Satz?"), zahl,
+    P("sec klein", "Aus dem vollen Hang, Kinn über die Stange, ohne Schwung. Neutraler Griff oder Obergriff, Chin-ups zählen nicht."),
+    P("sec klein", "Ab " + f.verbessert + " zählt es als verbessert. " + f.stufe + " braucht " + f.noetig + "."),
+    btn("main", "Speichern", () => { ergaenzen(heute, {klimmzuege:zahl.wert()}); sheetEl.close(); })
+  ], angabeZu);
+}
+function videoSheet(datum, uebung){
+  const t = trainingAm(datum), vorher = t?.videos?.[uebung], punkte = plan.checklisten?.[uebung] ?? [];
+  const gemessen = (t?.saetze || []).filter(x => x.uebung === uebung && !x.schmerz);
+  const versuche = gemessen.filter(x => x.art === "test");
+  const max = Math.max(0, ...(versuche.length ? versuche : gemessen).map(x => x.sekunden));
+  const haken = punkte.map((_,i) => !!vorher?.haken?.[i]);
+  const alle = () => haken.every(Boolean);
+  const zahl = zaehler(Math.min(max, vorher?.sauber_bis ?? max), max, "s", "Eine Sekunde");
+  /* die Zeile bleibt stehen, damit beim letzten Haken nichts springt */
+  const blass = () => zahl.toggleAttribute("inert", alle());
+  blass();
+  const zeilen = punkte.map((text,i) => btn("tick-row", text, e => {
+    haken[i] = !haken[i]; e.currentTarget.setAttribute("aria-pressed", String(haken[i])); blass();
+  }, {"aria-pressed":String(haken[i])}));
+  const antwort = v => () => { ergaenzen(datum, {videos:{...t.videos, [uebung]:v}}); sheetEl.close(); };
+  return sheet("Video prüfen", [
+    h("h3", {}, "Video prüfen"), P("sec", uebung + (datum < heute ? ", " + LONG[wochentag(datum)] : "")),
+    h("div", {}, ...zeilen), P("sec klein", "Fehlt ein Haken, zählt nur die saubere Zeit."), zahl,
+    btn("main", "Speichern", () => antwort({haken, sauber_bis:alle() ? null : zahl.wert()})()),
+    btn("toggle glass", "Nicht gefilmt", antwort({haken:null, sauber_bis:null})),
+    P("sec klein center", "Das Video bleibt auf deinem Handy.")
+  ], angabeZu);
 }
 function skip(){ stop(); S.phase = "ready"; render(); }
 function openSheet(key, back){ ui.sheet = key; ui.back = back; render(); }
@@ -197,7 +297,8 @@ function begin(){
   const r = {left:c.left, right:c.right, top:Math.max(c.top, a.top), bottom:Math.min(c.bottom, a.bottom)};
   const copy = snapshot("cardcopy", card), behind = snapshot("behind", view.firstChild, nav);
   const open = () => warmStep(cur()) ? openSheet("warm:" + S.step, "warm" + S.step) : render();
-  T = T ? {...T, beginn:jetzt()} : {datum:heute, art:DAY.art, beginn:jetzt(), geaendert:jetzt(), ende:null, saetze:[]};
+  /* eine Datei ohne Sätze stammt nur von einer Angabe, ihre Art zählt nicht */
+  T = T ? {...T, art:T.saetze.length ? T.art : DAY.art, beginn:jetzt()} : {datum:heute, art:DAY.art, beginn:jetzt(), geaendert:jetzt(), ende:null, saetze:[]};
   S.started = true;
   S.step = T.saetze.length ? ersterOffen() : 0; S.set = warmStep(cur()) ? 0 : offen(cur());
   persist(); wach();
@@ -230,17 +331,22 @@ function daySheet(w,i){
   const datum = isoOf(w,i), d = tagAm(datum), title = langText(datum), file = trainingAm(datum);
   const warms = d.schritte.filter(warmStep), tests = d.schritte.filter(testStep), holds = d.schritte.filter(s => s.art === "halten");
   const sec = (name, ...kids) => h("section", {}, h("h4", {}, name), ...kids);
+  /* Tests ohne Sätze desselben Skills stehen zusammen in einem Abschnitt */
+  const start = tests.filter(s => !s.wechsel && !s.nachtest && !holds.some(x => x.skill === s.skill));
   let body;
   if (datum <= heute && file?.saetze.length) {
     const nach = new Map();
     for (const x of file.saetze) nach.set(x.uebung, [...nach.get(x.uebung) || [], x]);
     body = [...warms.map(s => sec(s.name, list(s.uebungen))),
-      ...[...nach].map(([name, r]) => sec(name, P("sec", sekundenText(r.sort((a,b) => RANG[a.art] - RANG[b.art] || a.nr - b.nr)))))];
+      ...[...nach].map(([name, r]) => sec(name, P("sec", sekundenText(r.sort((a,b) => RANG[a.art] - RANG[b.art] || a.nr - b.nr))),
+        datum < heute && plan.checklisten?.[name] && r.some(x => !x.schmerz) && (file.videos?.[name] || d.schritte.some(s => s.name === name && s.filmen))
+          ? h("div", {class:"pillen"}, videoPille(datum, name, {back:"day" + i, disabled:tageZwischen(datum, heute) > 7 ? "" : null})) : null))];
   } else body = d.schritte.map(s => warmStep(s) ? sec(s.name, list(s.uebungen))
-    : testStep(s) ? (holds.length || s !== tests[0] ? null : sec("Starttest", P("", s.hinweis), list(tests.map(t => t.name)), ...tests.map(t => plan.hinweise?.[t.stufe] ? P("", plan.hinweise[t.stufe]) : null)))
+    : testStep(s) && (s.wechsel || s.nachtest) ? sec(titel(s, d.schritte), P("sec", holdLine(s)))
+    : testStep(s) ? (s !== start[0] ? null : sec("Starttest", P("", s.hinweis), list(start.map((t,k) => t.bedingt ? h("span", {class:"faint"}, t.name + ", falls " + start[k - 1].stufe + " sitzt") : t.name)), ...start.map(t => plan.hinweise?.[t.stufe] ? P("", plan.hinweise[t.stufe]) : null)))
     : sec(s.name, s.hinweis ? P("", s.hinweis) : null, s.ausTest && tests[0] ? P("", tests[0].hinweis) : null, h("div", {class:"exline"}, h("p", {class:"sec"}, holdLine(s)), figbox(s.figur))));
   return sheet(title, [
-    h("h3", {}, title), ...body, sec("Danach " + d.danach, list(d.normales_training))
+    h("h3", {}, title), ...body, d.danach ? sec("Danach " + d.danach, d.normales_training ? list(d.normales_training) : null) : null
   ], () => { ui.sheet = null; render(); });
 }
 
@@ -260,21 +366,104 @@ function streakSheet(){
   return sheet("Streak", [
     h("p", {class:"center num" + (k.eingefroren ? " sec" : "")}, String(k.zahl)), P("center", "Tage nach Plan"),
     ...(k.eingefroren ? [dots(k.geschafft), P("center", "Eingefroren. Noch " + left + (left === 1 ? " Tag" : " Tage") + " nach Plan, dann geht es bei " + (k.zahl + 3) + " weiter.")] : []),
-    P("sec", "Ruhetage zählen mit. Verpasst du ein Training, friert die Zahl ein. Nach drei Tagen nach Plan geht sie weiter, und die drei Tage zählen mit. Brichst du wegen Schmerzen ab, zählt der Tag trotzdem.")
+    P("sec", "Ruhetage und Fieberpausen zählen mit. Verpasst du ein Training, friert die Zahl ein. Nach drei Tagen nach Plan geht sie weiter, und die drei Tage zählen mit. Brichst du wegen Schmerzen ab, zählt der Tag trotzdem.")
   ], () => { ui.sheet = null; render(); });
 }
 
 /* Speicherstand */
 const schluesselFehler = f => ["token","rechte","zugriff","kein-token"].includes(f?.art);
 function standText(){
-  if (verloren) return "Nicht gespeichert. App offen lassen.";
+  if (verloren.size) return "Nicht gespeichert. App offen lassen.";
   if (schluessel) return "Schlüssel prüfen";
+  if (istLokal()) return datenFehler ? "Ein Training ist beschädigt" : "Auf diesem Handy gespeichert";
   let n = 0;
   try { n = Object.keys(JSON.parse(localStorage.getItem("statik.warteschlange")) || {}).length; } catch {}
   return n ? n + (n === 1 ? " Training wartet" : " Trainings warten") + " aufs Senden" : "Alles gespeichert";
 }
 const zeigeStand = () => app.querySelectorAll("[data-stand]").forEach(e => e.textContent = standText());
+const GESICHERT = "statik.gesichert";
+const gesichertText = () => { const d = localStorage.getItem(GESICHERT); return d ? "Zuletzt gesichert am " + datumText(d) + "." : "Noch nie gesichert."; };
+async function sichern(meldung){
+  try {
+    const name = "statik-" + ortsdatum() + ".json";
+    const {text, fehlt} = sicherungErstellen([...verloren.values()]);
+    const datei = new File([text], name, {type:"application/json"});
+    const teilen = navigator.canShare?.({files:[datei]});
+    if (teilen) await navigator.share({files:[datei]});
+    else {
+      const url = URL.createObjectURL(datei);
+      h("a", {href:url, download:name}).click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+    /* die Datei ist draußen, auch wenn sich das Datum nicht merken lässt */
+    try { localStorage.setItem(GESICHERT, ortsdatum()); } catch {}
+    const ohne = fehlt.length && "Gesichert, aber ohne " + new Intl.ListFormat("de").format(fehlt.map(datumText)) + (fehlt.length === 1 ? ". Dieses Training ist beschädigt." : ". Diese Trainings sind beschädigt.");
+    meldung.textContent = [ohne, !teilen && "Datei geladen. Sieh in Dateien unter Downloads nach."].filter(Boolean).join(" ") || "Zuletzt gesichert am " + datumText(ortsdatum()) + ".";
+  } catch (f) {
+    if (f.name !== "AbortError") meldung.textContent = "Das Sichern hat nicht geklappt.";
+  }
+}
+/* Knopf, unsichtbare Dateiauswahl und Meldung */
+function einlesen(text){
+  const meldung = h("p", {class:"sec center", role:"status"});
+  const feld = h("input", {type:"file", accept:".json,application/json", hidden:""});
+  feld.addEventListener("change", async () => {
+    const datei = feld.files[0];
+    if (!datei) return;
+    let anzahl;
+    try {
+      /* zu groß gar nicht erst einlesen */
+      anzahl = sicherungEinlesen(datei.size > HOECHSTENS ? "" : await datei.text()).trainings;
+    } catch (f) {
+      feld.value = "";
+      meldung.textContent = f.art ? f.message : "Die Datei lässt sich nicht lesen.";
+      return;
+    }
+    /* was noch nicht gespeichert ist, kommt zum Eingelesenen dazu */
+    let sitzung = null;
+    try { sitzung = JSON.parse(localStorage.getItem(SITZUNG))?.training; } catch {}
+    if (sitzung && !verloren.has(sitzung.datum) && (sitzung.saetze?.length || sitzung.ende)) verloren.set(sitzung.datum, sitzung);
+    if (!verloren.has(sitzung?.datum)) forget();
+    for (const t of [...verloren.values()]) await nachholen(t);
+    ui.sheet = null; ui.setup = false; schluessel = false; E.vergessen(); aufbauen(false);
+    ui.eingelesen = anzahl + (anzahl === 1 ? " Training eingelesen." : " Trainings eingelesen.");
+    openSheet("daten", "daten");
+  });
+  return [btn("toggle glass", text, () => feld.click()), feld, meldung];
+}
+function uebernehmenSheet(){
+  return sheet("Daten übernehmen", [
+    h("h3", {}, "Daten übernehmen"), ...einlesen("Sicherung aus Datei"),
+    btn("toggle glass", "Mit Schlüssel verbinden", () => { ui.sheet = null; ui.setup = true; render(); })
+  ], () => { ui.sheet = null; render(); });
+}
+function standSheet(){
+  const reps = {klimmzuege:null, liegestuetze:null, dips:null, ...(trainings.filter(t => t.stand).at(-1)?.stand ?? einrichtungLesen()?.stand)};
+  return sheet("Stand eintragen", [
+    h("h3", {}, "Stand eintragen"), P("sec", "Sauber am Stück. Was du nicht weißt, bleibt auf ?."), ...standZaehler(h, btn, reps),
+    btn("main", "Speichern", () => { ergaenzen(heute, {stand:reps, ...(reps.klimmzuege != null && {klimmzuege:reps.klimmzuege})}); sheetEl.close(); })
+  ], angabeZu);
+}
+/* alle 4 Wochen, und früher, wenn nur noch die Klimmzüge fehlen */
+function standFaellig(){
+  const frage = plan.regeln.stand_frage;
+  if (!frage) return false;
+  const letzte = trainings.filter(t => t.stand).at(-1)?.datum;
+  return letzte !== heute && (tageZwischen(letzte ?? plan.beginn, heute) >= frage.alle_tage
+    || Object.keys(plan.pfade).some(k => !spaeter().includes(k) && standVon(k).wartet?.klimmzuege));
+}
 function datenSheet(){
+  if (istLokal()) {
+    const meldung = h("p", {class:"sec center", role:"status"}, ui.eingelesen ?? gesichertText());
+    ui.eingelesen = null;
+    return sheet("Daten", [
+      h("h3", {}, "Daten"), h("p", {class:"sec", "data-stand":""}, standText()),
+      datenFehler ? P("sec", "Lies deine letzte Sicherung ein.") : null,
+      btn("main", "Sicherung speichern", () => sichern(meldung)), meldung,
+      ...einlesen("Sicherung einlesen"),
+      btn("toggle glass", "Plan ändern", () => { E.aendern(einrichtungLesen()); ui.sheet = null; ui.setup = "einrichten"; render(); })
+    ], () => { ui.sheet = null; render(); });
+  }
   let sicher = false;
   const weg = btn("toggle glass", "Schlüssel löschen", () => {
     if (!sicher) { sicher = true; weg.textContent = "Wirklich löschen?"; return; }
@@ -521,12 +710,20 @@ function holdScreen(){
 }
 
 /* zeitachse */
-function nextText(){
-  for (let k = 1; k <= 14; k++) {
-    const datum = plusTage(heute, k), d = tagesplan(plan, trainings, datum, heute);
-    if (!d.frei) return "Nächstes Training: " + LONG[wochentag(datum)] + ", " + (d.minuten == null && d.schritte.some(testStep) ? "Starttest" : d.skill) + ".";
+/* erster Trainingstag ab diesem Datum */
+function naechsterTag(ab){
+  for (let k = 0; k < 14; k++) {
+    const d = tagAm(plusTage(ab, k));
+    if (!d.frei) return d;
   }
-  return "";
+  return null;
+}
+function nextText(){
+  const d = naechsterTag(plusTage(heute, 1));
+  if (!d) return "";
+  const test = d.minuten == null && d.schritte.some(testStep);
+  const was = istLokal() && !test ? "Nächster Skill-Tag: " : "Nächstes Training: ";
+  return was + LONG[wochentag(d.datum)] + ", " + (test ? "Starttest" : istLokal() ? new Intl.ListFormat("de").format(d.skill.split(", ")) : d.skill) + ".";
 }
 function timeline(day, steps){
   const tl = h("div", {class:"timeline" + (training() ? "" : " card glass")}), intro = !S.started;
@@ -534,7 +731,15 @@ function timeline(day, steps){
     const eigen = steps === STEPS, active = training() && i === S.step, isWarm = warmStep(s);
     const off = S.aborted != null ? i > S.aborted : S.finished && i >= S.step && !eintraege(s).some(r => r);
     const again = isWarm && eigen && i < S.step && !S.finished;
+    if (eigen && entfaellt(i)) {
+      /* steht die leichtere Stufe fest, verschwindet die höhere */
+      const davor = steps.slice(0, i).findLast(q => testStep(q) && q.skill === s.skill);
+      if (S.finished || done() || steps.indexOf(davor) < S.step) return;
+      tl.append(h("div", {class:"row quiet blass"}, h("div", {class:"min"}), h("div", {class:"exline"}, h("div", {}, h("strong", {}, titel(s, steps)), h("div", {}, "Falls " + davor.stufe + " sitzt")), figbox(figName(s)))));
+      return;
+    }
     const text = [h("strong", {}, ...mitHilfe(titel(s, steps), !isWarm && !training() ? hilfe(figName(s), steps === STEPS ? i : null) : null)), h("div", {class:"num"}, off ? "entfällt" : eigen ? resultsText(s,i) : isWarm ? s.uebungen.length + " Übungen" : holdLine(s))];
+    if (eigen && !active && s.filmen && eintraege(s).some(x => x && !x.vonTest && !x.schmerz)) text.push(h("div", {class:"pillen"}, videoPille(heute, s.name)));
     const content = active ? (isWarm ? warmTile(s,i) : tile(s,i))
       : !isWarm ? h("div", {class:"exline"}, h("div", {}, ...text), figbox(figName(s)))
       : again ? btn("warmrow", null, () => openSheet("warm:" + i, "warm" + i), {"data-key":"warm" + i})
@@ -543,24 +748,62 @@ function timeline(day, steps){
     tl.append(h("div", {class:"row" + (active ? "" : intro ? " quiet intro" : " quiet")}, h("div", {class:"min"}, String(i && s.ab_minute === steps[i - 1].ab_minute ? "" : s.ab_minute ?? "")), content,
       !i && eigen && canStart() ? btn("startbtn", icon(h("s:path", {d:"M9 6.5v11l9-5.5z"})), begin, {"aria-label":"Training starten", "data-key":"start"}) : null));
   });
-  tl.append(h("div", {class:"row quiet" + (intro ? " intro" : ""), style:"min-height:44px"}, h("div", {class:"min"}, String(day.minuten ?? "")), h("div", {}, S.aborted != null ? day.danach + " entfällt" : "Danach " + day.danach)));
+  if (day.danach) tl.append(h("div", {class:"row quiet" + (intro ? " intro" : ""), style:"min-height:44px"}, h("div", {class:"min"}, String(day.minuten ?? "")), h("div", {}, S.aborted != null ? day.danach + " entfällt" : "Danach " + day.danach)));
   return tl;
+}
+/* was heute noch einzutragen ist: die älteste fehlende Videoantwort und montags die Klimmzüge */
+function offeneAngaben(){
+  const o = offeneVideos(plan, trainings, heute)[0];
+  const frage = T?.ende && T.ende !== "schmerz" && klimmzugFrage(plan, trainings, heute);
+  const pillen = [
+    o && videoPille(o.datum, o.uebung, {text:"Video prüfen: " + o.uebung}),
+    frage && btn("pille glass", T.klimmzuege == null ? "Klimmzüge eintragen" : "Klimmzüge: " + T.klimmzuege, () => openSheet("klimmzuege", "klimmzuege"), {"data-key":"klimmzuege"})
+  ].filter(Boolean);
+  if (standFaellig()) pillen.push(btn("pille glass", "Stand eintragen", () => openSheet("stand", "stand"), {"data-key":"stand"}));
+  return pillen.length ? [h("div", {class:"pillen"}, ...pillen)] : [];
+}
+/* so steht es nach allem, was bis heute eingetragen ist */
+const standVon = name => skillStand(plan, trainings, name, plusTage(heute, 1));
+/* Name des Trainingstags an Tagen ohne Skill */
+const trainingsName = datum => datum < (plan.beginn ?? plan.start) ? null : (plan.frueher?.find(f => datum < f.bis)?.tage ?? plan.tage)[wochentag(datum)].danach;
+const kraftZeilen = () => STEPS.filter(s => s.art === "halten" && s.leichter).filter(s => { const k = skillStand(plan, trainings, s.skill, heute); return k.kraft && !k.nachtest; })
+  .map(s => P("sec", "Heute mit " + s.name + ". Ab " + s.saetze + " × " + plan.regeln.einstieg.leichter_bis + " Sekunden testest du " + (plan.pfade[s.skill].stufen[s.stufeNr - 1].uebung ?? s.stufe) + " neu."));
+/* nach dem Training: was beim nächsten Mal kommt. Erst wenn die Videos von heute beantwortet sind */
+function ausblickZeilen(){
+  if (S.aborted != null || !(done() || S.finished)) return [];
+  const ungeprueft = skill => STEPS.some(s => s.skill === skill && s.filmen && !T.videos?.[s.name] && eintraege(s).some(x => x && !x.vonTest && !x.schmerz));
+  const skills = new Set((T?.saetze || []).filter(x => x.art !== "schmerz" && x.skill && !ungeprueft(x.skill)).map(x => x.skill));
+  if (T?.klimmzuege != null) skills.add(Object.keys(plan.pfade).find(k => plan.pfade[k].stufen.some(s => s.klimmzuege)));
+  return [...skills].flatMap(k => {
+    const text = plan.pfade[k] && ausblick(standVon(k));
+    return text ? [P("sec", k + ": " + text)] : [];
+  });
 }
 function todayView(){
   const weh = () => btn("streak glass", "Schmerzen", () => openSheet("weh", "weh"), {"data-key":"weh"});
   const title = text => h("div", {class:"title"}, h("h2", {}, text), training() ? weh() : streakChip());
   if (DAY.frei) {
-    if (heute >= plan.start) return [title("Heute frei"), P("sec", nextText())];
-    const first = tagAm(plan.start);
-    return [title("Heute frei"), P("sec", "Los geht es am " + langText(plan.start) + "."), ...(first.frei ? [] : [timeline(first, first.schritte)])];
+    if (heute >= plan.start) return [...(DAY.krankBis
+      ? [title("Heute Pause"), P("sec", "Nach Fieber geht es frühestens am " + langText(DAY.krankBis) + " weiter."), P("sec", nextText())]
+      : [title("Heute " + (trainingsName(heute) || "frei")), P("sec", nextText())]), ...offeneAngaben()];
+    const first = naechsterTag(plan.start);
+    return [title("Heute frei"), P("sec", "Los geht es am " + langText(first?.datum ?? plan.start) + "."), ...(first ? [timeline(first, first.schritte)] : [])];
   }
-  const out = [title(S.aborted != null ? "Training abgebrochen" : S.finished && done() ? "Fertig für heute." : S.finished ? "Training beendet" : done() ? "Fertig für heute." : S.started ? "Training" : DAY.minuten == null ? "Heute Starttest" : "Heute, " + DAY.minuten + " Minuten")];
-  if (training() && verloren) out.push(P("sec", standText()));
+  const out = [title(S.aborted != null ? "Training abgebrochen" : S.finished && done() ? "Fertig für heute." : S.finished ? "Training beendet" : done() ? "Fertig für heute." : S.started ? "Training" : DAY.minuten == null || nurTest(DAY) ? "Heute Starttest" : "Heute, " + DAY.minuten + " Minuten")];
+  if (training() && verloren.size) out.push(P("sec", standText()));
   const [made, total] = setCount();
   if (S.aborted != null) out.push(P("sec", schmerzText()));
   else if (done()) out.push(P("sec", "Alle Sätze sind eingetragen."));
-  else if (S.finished) out.push(P("sec", total ? made + " von " + total + " Sätzen gemacht." : STEPS.filter(s => testStep(s) && voll(s)).length + " von " + STEPS.filter(testStep).length + " Übungen getestet."));
-  else if (S.step <= 1 && DAY.satz) out.push(P("sec", DAY.satz));
+  else if (S.finished) {
+    const tests = STEPS.filter((s,i) => testStep(s) && !entfaellt(i));
+    out.push(P("sec", total ? made + " von " + total + " Sätzen gemacht." : tests.filter(s => eintraege(s).some(x => x)).length + " von " + tests.length + " Übungen getestet."));
+  } else {
+    const kraft = kraftZeilen();
+    if (kraft.length) out.push(...kraft);
+    else if (S.step <= 1 && DAY.satz) out.push(P("sec", DAY.satz));
+  }
+  out.push(...ausblickZeilen());
+  if (!training()) out.push(...offeneAngaben());
   out.push(timeline(DAY, STEPS));
   return out;
 }
@@ -571,15 +814,18 @@ function home(){
   if (ui.page === "paths") sc.append(h("div", {class:"title"}, h("h2", {}, "Pfade")), ...pathsView());
   else if (ui.page === "plan") sc.append(...planView());
   else sc.append(...todayView());
-  if (!training()) sc.append(h("div", {class:"meta stand"}, btn("", standText(), () => openSheet("daten", "daten"), {"data-key":"daten", "data-stand":""})));
+  /* wer heute schon trainiert hat, war nicht krank */
+  const krank = ui.page === "today" && !T?.saetze.length && !T?.ende
+    ? btn("pille glass", T?.krank ? "Krank eingetragen" : "War krank", () => openSheet("krank", "krank"), {"data-key":"krank"}) : null;
+  if (!training()) sc.append(h("div", {class:"meta stand"}, krank, btn("", standText(), () => openSheet("daten", "daten"), {"data-key":"daten", "data-stand":""})));
   root.append(sc, ...(training() ? [endButton()] : []));
   return root;
 }
 /* der einzige Weg aus dem Training; in der Pause gesperrt */
 function endButton(){
   const rest = S.phase === "rest";
-  const b = btn((done() ? "main go" : "toggle glass") + " endbtn", "Weiter mit " + DAY.danach + " ", () => komplett() ? finish() : openSheet("end", "end"), {"data-key":"end", disabled:rest ? "" : null});
-  b.append(h("small", {}, rest ? "erst nach der Pause" : "beendet das Training in der App"));
+  const b = btn((done() ? "main go" : "toggle glass") + " endbtn", DAY.danach ? "Weiter mit " + DAY.danach + " " : "Training beenden", () => komplett() ? finish() : openSheet("end", "end"), {"data-key":"end", disabled:rest ? "" : null});
+  if (rest || DAY.danach) b.append(h("small", {}, rest ? "erst nach der Pause" : "beendet das Training in der App"));
   return b;
 }
 function warmTile(s,i){
@@ -626,18 +872,18 @@ function vorschauText(vorher){
 function weekRow(w,i){
   const datum = isoOf(w,i), d = tagAm(datum), isToday = datum === heute, past = datum < heute;
   const tag = h("span", {class:"tag"}, DAYS[wochentag(datum)] + " " + dateOf(w,i).getUTCDate() + ".", isToday ? h("small", {}, "Heute") : null);
-  if (d.frei) return h("div", {class:"day free"}, tag, h("span", {}, "Frei"));
+  if (d.frei) return h("div", {class:"day free"}, tag, h("span", {}, d.krankBis ? "Krank" : trainingsName(datum) || "Frei"));
   const holds = d.schritte.filter(s => s.art === "halten"), tests = d.schritte.filter(testStep);
-  const nurTest = tests.length && !holds.length;
+  const nurTests = tests.length && !holds.length;
   const short = holds.map(s => tests.some(t => t.stufe === s.stufe) ? testName(s) : s.ziel_von != null && !s.leichter ? s.saetze + " × " + s.stufe : s.name).join(", ");
-  const sub = nurTest ? tests.map(s => s.name).join(", ") : (short ? short + ", dann " : "Danach ") + d.danach;
+  const sub = nurTests ? tests.filter(s => !s.bedingt).map(s => s.name).join(", ") : !d.danach ? short : (short ? short + ", dann " : "Danach ") + d.danach;
   const file = trainingAm(datum), ende = file?.ende, ok = ende === "fertig" || ende === "schmerz";
   const miss = !ok && past && zaehlt(d.schritte) ? (ende || file?.saetze.length ? "früher beendet" : "verpasst") : null;
   const key = "day:" + w + ":" + i;
   const b = btn("day" + (isToday ? " today glass" : "") + (ok ? " done" : ""), null, () => openSheet(key, "day" + i), {"data-key":"day" + i, "aria-current":isToday ? "date" : null});
   const mark = chevron(ok ? "M1 7.500 3 10l4.500-6.500" : "M1 1l6 6-6 6");
   if (ok) { mark.removeAttribute("aria-hidden"); mark.setAttribute("role", "img"); mark.setAttribute("aria-label", "nach Plan"); }
-  b.append(tag, h("span", {}, h("strong", {}, nurTest ? "Starttest" : d.skill), h("span", {class:"sec"}, sub)), h("span", {class:miss ? "faint" : "sec num"}, miss ?? (d.minuten ? d.minuten + " Min." : "")), mark);
+  b.append(tag, h("span", {}, h("strong", {}, nurTests ? "Starttest" : d.skill), h("span", {class:"sec"}, sub)), h("span", {class:miss ? "faint" : "sec num"}, miss ?? (d.minuten ? d.minuten + " Min." : "")), mark);
   return b;
 }
 /* weiß bis zum Wert vom letzten Mal, gelb nur das Stück darüber */
@@ -713,20 +959,30 @@ function pathsView(){
   const detail = h("div", {class:"detail", "aria-live":"polite"});
   const bricks = [];
   const limit = s => s.aufstieg.saetze + " × " + s.aufstieg.sekunden + " s";
+  const stand = Object.fromEntries(Object.keys(plan.pfade).map(name => [name, standVon(name)]));
   const status = (name,i) => {
-    const {aktuell, stufen} = plan.pfade[name];
+    const {stufen} = plan.pfade[name], aktuell = stand[name].nr - 1;
     if (i < aktuell) return "Geschafft.";
-    if (i === aktuell) return spaeter().includes(name) && plan.vorschau ? "Startet frühestens am " + datumText(plan.vorschau.ab) + "." : "Hier bist du.";
+    if (i === aktuell) return spaeter().includes(name) ? plan.vorschau ? "Startet frühestens am " + datumText(plan.vorschau.ab) + "." : "Nicht in deinem Plan." : ["Hier bist du.", !stand[name].aufgestiegen && ausblick(stand[name])].filter(Boolean).join(" ");
     return "Noch gesperrt." + (stufen[i].bedingung ? " Offen: " + stufen[i].bedingung + "." : "");
+  };
+  /* zwei Tipps; jeder andere Baustein baut den Knopf neu und nimmt die Rückfrage zurück */
+  const zurueck = (name, stufe) => {
+    let sicher = false;
+    const b = btn("pille glass", "Zurück auf diese Stufe", () => {
+      if (!sicher) { sicher = true; b.textContent = "Wirklich zurück?"; return; }
+      ergaenzen(heute, {stufen:{...T?.stufen, [name]:stufe}}); laden();
+    });
+    return h("div", {class:"pillen"}, b);
   };
   const pick = (name, i) => {
     ui.pick = [name, i];
     const p = plan.pfade[name], s = p.stufen[i];
-    detail.replaceChildren(figbox(s.figur), h("h3", {}, ...mitHilfe(s.name, hilfe(s.figur))), P("", (i === p.stufen.length - 1 ? "Ziel: " : "Aufstieg ab ") + limit(s) + (s.vorlaeufig ? " (vorläufig)" : "")), P("sec", status(name, i)));
+    detail.replaceChildren(figbox(s.figur), h("h3", {}, ...mitHilfe(s.name, hilfe(s.figur))), P("", (i === p.stufen.length - 1 ? "Ziel: " : "Aufstieg ab ") + limit(s) + (s.vorlaeufig ? " (vorläufig)" : "")), P("sec", status(name, i)), ...(i < stand[name].nr - 1 ? [zurueck(name, s.name)] : []));
     bricks.forEach(([b, key]) => b.setAttribute("aria-pressed", String(key === name + i)));
   };
   const towers = h("div", {class:"towers"}, ...Object.entries(plan.pfade).map(([name,p]) => h("div", {class:"col"}, h("h3", {}, name), ...p.stufen.map((s,i) => {
-    const state = i < p.aktuell ? "passed" : i === p.aktuell ? "current" : "locked";
+    const aktuell = stand[name].nr - 1, state = i < aktuell ? "passed" : i === aktuell ? "current" : "locked";
     const b = btn("brick " + state + (i === p.stufen.length - 1 ? " goal" : ""), null, () => pick(name, i), {"aria-label":name + ": " + s.name + ", " + limit(s) + ". " + status(name, i)});
     b.append(h("span", {}, s.name));
     bricks.push([b, name + i]);
@@ -736,7 +992,7 @@ function pathsView(){
   pick(...ui.pick);
   return [detail, towers];
 }
-const firstPick = () => { const [name, p] = Object.entries(plan.pfade)[0]; return [name, p.aktuell]; };
+const firstPick = () => { const name = Object.keys(plan.pfade).find(k => !spaeter().includes(k)) ?? Object.keys(plan.pfade)[0]; return [name, standVon(name).nr - 1]; };
 
 /* shell */
 const app = document.getElementById("app"), view = h("div", {id:"view"});
@@ -908,7 +1164,7 @@ function syncSheet(){
   if (key === sheetKey) return false;
   sheetEl?.remove(); sheetKey = key;
   const [kind, a, b] = (key || "").split(":");
-  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
+  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "krank" ? krankSheet() : kind === "klimmzuege" ? klimmzugSheet() : kind === "video" ? videoSheet(a, key.split(":").slice(2).join(":")) : kind === "umzug" ? E.verschieben(+a) : kind === "uebernehmen" ? uebernehmenSheet() : kind === "stand" ? standSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
   if (sheetEl) {
     app.append(sheetEl);
     const box = sheetEl.firstChild;
@@ -917,7 +1173,7 @@ function syncSheet(){
   return true;
 }
 function setupScreen(){
-  const feld = h("input", {type:"password", class:"feld glass", autocomplete:"off", autocapitalize:"off", spellcheck:"false", "aria-label":"Schlüssel", placeholder:"Schlüssel"});
+  const feld = h("input", {type:"password", class:"feld glass", autocomplete:"off", autocapitalize:"off", autocorrect:"off", spellcheck:"false", "aria-label":"Schlüssel", placeholder:"Schlüssel"});
   const meldung = h("p", {class:"sec center", role:"status"});
   const TEXT = {
     "kein-zugriff":"Kein Zugriff auf statik-daten. Wähle beim Schlüssel genau dieses Repo aus.",
@@ -929,10 +1185,14 @@ function setupScreen(){
   const verbinden = async () => {
     if (knopf.disabled) return;
     let zurueck;
+    /* ein vorhandener, geprüfter Schlüssel darf das Zeichen nie bekommen */
+    const neu = !hatSchluessel();
     try { zurueck = tokenSetzen(feld.value); } catch { meldung.textContent = "Das ist kein passender Schlüssel. Er beginnt mit github_pat_."; return; }
-    knopf.disabled = true; meldung.textContent = "Verbinde …";
+    if (neu) try { localStorage.setItem(UNGEPRUEFT, "1"); } catch {}
+    knopf.disabled = weg.disabled = true; meldung.textContent = "Verbinde …";
     let r = await verbindungPruefen();
     if (r === "ok") {
+      localStorage.removeItem(UNGEPRUEFT);
       const geladen = await planLaden(pruefen);
       if (geladen.plan && !geladen.fehler) {
         const t = await trainingsLaden();
@@ -940,35 +1200,65 @@ function setupScreen(){
       }
       r = "fehler";
     }
-    zurueck(); knopf.disabled = false; meldung.textContent = TEXT[r] ?? TEXT.fehler;
+    zurueck(); if (!hatSchluessel()) localStorage.removeItem(UNGEPRUEFT);
+    knopf.disabled = weg.disabled = false; meldung.textContent = TEXT[r] ?? TEXT.fehler;
   };
   const knopf = btn("main", "Verbinden", verbinden);
   feld.addEventListener("keydown", e => { if (e.key === "Enter") verbinden(); });
   /* iOS: die App vom Home-Bildschirm hat einen eigenen Speicher, ein Schlüssel im Safari-Tab hilft ihr nicht */
   const imTab = navigator.standalone === false && navigator.maxTouchPoints > 0;
+  const weg = btn("toggle glass", "Zurück", () => {
+    ui.setup = false;
+    if (plan) return laden();
+    tokenLoeschen(); localStorage.removeItem(UNGEPRUEFT); aufbauen(false);
+  });
+  /* ohne Plan darf "Zurück" nur einen nie geprüften Schlüssel löschen */
+  const darfZurueck = plan || !hatSchluessel() || localStorage.getItem(UNGEPRUEFT);
   return h("div", {class:"screen setup"}, h("h2", {}, "Statik verbinden"),
-    imTab ? P("sec", "Leg Statik zuerst auf den Home-Bildschirm: Teilen, dann „Zum Home-Bildschirm“. Öffne sie von dort und verbinde sie erst dann. Was du hier in Safari einträgst, sieht die App nicht.") : null,
+    imTab ? P("sec", "Leg Statik zuerst auf den Home-Bildschirm: Tipp links neben der Adresse auf das Menü, dann auf „Teilen“, „Mehr anzeigen“ und „Zum Home-Bildschirm“. Öffne die App von dort und verbinde sie erst dann. Was du hier in Safari einträgst, sieht sie nicht.") : null,
     P("sec", "Füge den Schlüssel ein, den du auf GitHub für statik-daten erzeugt hast. Er bleibt auf diesem Gerät."),
-    feld, knopf, meldung, plan ? btn("toggle glass", "Zurück", () => { ui.setup = false; laden(); }) : null);
+    feld, knopf, meldung, darfZurueck ? weg : null);
 }
+/* Einrichtung für Freunde: speichern, dann mit dem gebauten Plan neu aufbauen */
+function einrichten(antworten, neu){
+  /* wer heute schon fertig ist, bekommt die neue Aufteilung ab morgen */
+  const ab = trainingAm(ortsdatum())?.ende ? plusTage(ortsdatum(), 1) : ortsdatum();
+  try { einrichtungSpeichern(neu ? {version:1, beginn:ortsdatum(), ...antworten} : aendern(einrichtungLesen(), antworten, ab)); }
+  catch (f) { return f.message; }
+  if (neu) navigator.storage?.persist?.().catch(() => {});
+  E.vergessen(); ui.setup = false; ui.page = "today"; schluessel = false; aufbauen(false);
+}
+const E = einrichtungsAblauf({h, btn, P, sheet, figure, figbox, kaputt:einrichtungKaputt,
+  render:key => { ui.sheet = null; ui.back = key ?? null; render(); },
+  blatt:d => openSheet("umzug:" + d, "umzug" + d),
+  zu:() => sheetEl.close(),
+  uebernehmen:() => openSheet("uebernehmen", "uebernehmen"),
+  fertig:einrichten,
+  abbrechen:() => { ui.setup = false; render(); }
+});
+/* die Tastatur verkleinert auf dem iPhone nur den sichtbaren Ausschnitt, nicht die Seite */
+const tastatur = () => app.style.setProperty("--tastatur", Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + "px");
+for (const e of ["resize", "scroll"]) window.visualViewport?.addEventListener(e, tastatur);
+/* sonst schließt der Tipp auf einen Knopf erst die Tastatur, die Seite rutscht weg und der Tipp geht verloren */
+document.addEventListener("mousedown", e => { if (document.activeElement?.matches("input") && e.target.closest("button")) e.preventDefault(); });
 function render(){
   /* Neues vom Abgleich wartet, bis nichts mehr offen ist */
   if (neuStand && plan && !training() && !sheetEl && !ui.sheet && !ui.setup) { neuStand = false; return laden(); }
   ui.tick = ui.rest = ui.count = ui.mounted = null;
-  const scroll = view.querySelector(".screen")?.scrollTop || 0;
+  const scroll = view.querySelector(".screen,.ebody")?.scrollTop || 0;
   const hold = S.phase === "countdown" || S.phase === "holding" || S.phase === "result";
-  view.replaceChildren(ui.setup ? setupScreen() : hold ? holdScreen() : home());
+  view.replaceChildren(ui.setup === "einrichten" ? E.ansicht() : ui.setup ? setupScreen() : hold ? holdScreen() : home());
   nav.hidden = ui.setup || hold || training();
   tabs.forEach(b => b.dataset.page === ui.page ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   place();
   const opened = syncSheet();
   view.inert = nav.inert = !!sheetEl;
-  const sc = view.querySelector(".screen"); if (sc) sc.scrollTop = scroll;
+  const sc = view.querySelector(".screen,.ebody"); if (sc) sc.scrollTop = scroll;
   ui.mounted && ui.mounted();
   /* Fokus: ins neue Blatt, danach zurück zum Auslöser. Auf die Hauptaktion nur per Tastatur, sonst trüge sie nach einem Neustart einen Rahmen */
   let target = null;
   if (sheetEl) { if (opened) target = document.body.dataset.kb && sheetEl.querySelector(".main") || sheetEl.firstChild; }
-  else if (ui.back) { target = app.querySelector('[data-key="' + ui.back + '"]'); ui.back = null; }
+  else if (ui.back) { target = app.querySelector('[data-key="' + CSS.escape(ui.back) + '"]'); ui.back = null; }
   else if (document.activeElement === document.body && document.body.dataset.kb) target = view.querySelector(".startbtn,.main,.tap");
   target?.focus({preventScroll:true});
   persist();
@@ -976,7 +1266,7 @@ function render(){
 /* Zustand für heute aus Plan und Trainings */
 function laden(){
   stop(); heute = ortsdatum();
-  if (!plan) { ui.setup = true; STEPS = []; S = fresh(); return render(); }
+  if (!plan) { ui.setup = hatSchluessel() ? true : "einrichten"; STEPS = []; S = fresh(); return render(); }
   DAY = tagAm(heute); STEPS = DAY.schritte || []; T = trainingAm(heute) ?? null; S = fresh();
   if (T?.ende && !DAY.frei) {
     S.started = S.finished = true;
@@ -991,9 +1281,14 @@ function fortsetzen(){
   let z = null;
   try { z = JSON.parse(localStorage.getItem(SITZUNG)); } catch {}
   if (!z) return false;
-  const t = z.training;
+  const t = z.training, da = trainingAm(t.datum);
+  /* liegt der Stand der Sitzung noch nirgends, wird er zuerst gespeichert */
+  const gespeichert = (t.saetze.length || t.ende) && !(Date.parse(da?.geaendert) >= Date.parse(t.geaendert)) ? speichern(t, false) : null;
   /* ein offenes Ergebnis verfällt nicht */
-  if (!plan || !(z.raw != null || !abgelaufen(t)) || !["fertig", null].includes(t.ende)) { forget(); return false; }
+  if (z.zu || !plan || !(z.raw != null || !abgelaufen(t)) || !["fertig", null].includes(t.ende)) {
+    if (gespeichert) gespeichert.then(ja => ja && vergiss(t.datum)); else forget();
+    return false;
+  }
   T = t; heute = t.datum; merkeTraining(T); STEPS = z.schritte; DAY = {...tagAm(heute), frei:false, schritte:STEPS};
   S = {...fresh(), started:true, step:z.step, set:z.set, ticks:z.ticks, restEnd:z.restEnd};
   if (z.raw != null) { S.raw = z.raw; S.secs = z.secs ?? Math.max(0, Math.floor(z.raw - EXIT())); S.clean = z.clean ?? true; S.phase = "result"; }
@@ -1003,27 +1298,30 @@ function fortsetzen(){
 }
 let zuletzt = 0, laeuft = false;
 async function abgleichen(){
-  if (laeuft) return;
+  /* während der Einrichtung gibt es nichts abzugleichen */
+  if (laeuft || !plan && !hatSchluessel() && !istLokal()) return;
   laeuft = true; zuletzt = Date.now();
   try {
     const hatte = !!plan, vorher = JSON.stringify([plan, trainings]);
-    const offen = verloren;
-    if (offen) await trainingSpeichern(offen).then(() => { if (verloren === offen) verloren = null; }, () => {});
+    const offen = [...verloren.values()];
+    for (const t of offen) await nachholen(t);
     const a = await warteschlangeSenden(), b = await planLaden(pruefen), c = await trainingsLaden();
     schluessel = [a, b, c].some(r => schluesselFehler(r.fehler));
     plan = b.plan ?? plan; trainings = c.trainings;
-    if (verloren) merkeTraining(verloren);
+    if (hatSchluessel() && b.plan && !b.fehler) localStorage.removeItem(UNGEPRUEFT);
+    datenFehler = istLokal() ? c.fehler : null;
+    verloren.forEach(merkeTraining);
     if (training()) merkeTraining(T);
     if (vorher !== JSON.stringify([plan, trainings])) neuStand = true;
     if (!hatte && plan) { ui.setup = false; ui.week = clampWeek(weekNow()); }
-    if (neuStand && plan && !training() && !sheetEl && !ui.setup) render(); else if (offen && !verloren) zeichneStand(); else zeigeStand();
+    if (neuStand && plan && !training() && !sheetEl && !ui.setup) render(); else if (offen.length && !verloren.size) zeichneStand(); else zeigeStand();
   } catch {} finally { laeuft = false; }
 }
 addEventListener("online", abgleichen);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
   if (training() && S.phase !== "result" && abgelaufen(T)) {
-    stop(); forget(); schlaf(); ui.sheet = null; laden(); zuletzt = 0;
+    stop(); if (verloren.has(T.datum)) persist(true); else forget(); schlaf(); ui.sheet = null; laden(); zuletzt = 0;
   } else if (training()) wach();
   else if (!ui.setup && ortsdatum() !== heute) { ui.sheet = null; laden(); zuletzt = 0; }
   if (Date.now() - zuletzt > 60000) abgleichen();
@@ -1035,18 +1333,25 @@ function pruefen(p){
   const bekannt = s => !s.figur || Object.hasOwn(POSE, s.figur);
   const tage = Array.from({length:56}, (_,i) => tagesplan(p, [], plusTage(p.start, i), p.start));
   streak(p, [], plusTage(p.start, 55));
-  const { abzug_sekunden, satzpause_sekunden, startwert: sw, steigern, pause, schmerz, streak: serie } = p.regeln;
+  const { abzug_sekunden, satzpause_sekunden, startwert: sw, steigern, pause, schmerz, streak: serie, aufstieg, klimmzug_frage: frage } = p.regeln;
   const zahlen = [abzug_sekunden, satzpause_sekunden, sw.anteil_der_testzeit, sw.hoechstens, steigern.alle_saetze_sauber, steigern.nicht_geschafft_in_folge, steigern.dann,
-    pause.ab_tagen, pause.faktor, schmerz.in_folge_bis_pause, schmerz.pause_tage, schmerz.wieder_hoch_nach_trainings, schmerz.wieder_hoch_faktor, schmerz.ziel_ohne_test, serie.start, serie.auftauen_nach_tagen];
+    pause.ab_tagen, pause.faktor, pause.nach_fieber_tage, aufstieg.trainings_in_folge, schmerz.in_folge_bis_pause, schmerz.pause_tage, schmerz.wieder_hoch_nach_trainings, schmerz.wieder_hoch_faktor, schmerz.ziel_ohne_test, serie.start, serie.auftauen_nach_tagen];
   const gut = tage.every(t => (t.schritte ?? []).every(bekannt)) && zahlen.every(Number.isFinite)
     && Object.values(p.pfade).every(({aktuell, stufen}) => stufen[aktuell]
-      && stufen.every(s => typeof s.name === "string" && Number.isFinite(s.aufstieg.sekunden) && Object.hasOwn(POSE, s.figur)));
+      && stufen.every(s => typeof s.name === "string" && Number.isFinite(s.aufstieg.sekunden) && Object.hasOwn(POSE, s.figur)
+        && (s.klimmzuege === undefined || Number.isFinite(s.klimmzuege))));
   const b = p.beschreibungen, formOk = b === undefined || b !== null && typeof b === "object" && !Array.isArray(b)
     && Object.values(b).every(v => Array.isArray(v) && v.length && v.every(z => Array.isArray(z) && z.length === 2 && z.every(x => typeof x === "string")));
-  if (!gut || !formOk) throw new Error("Plan unvollständig");
+  const c = p.checklisten, checkOk = c === undefined || c !== null && typeof c === "object" && !Array.isArray(c)
+    && Object.values(c).every(v => Array.isArray(v) && v.length && v.every(x => typeof x === "string" && x));
+  const frageOk = frage === undefined || typeof frage?.tag === "string" && [frage.nach_gezaehlten_wochen, frage.verbessert_ab].every(Number.isFinite);
+  if (!gut || !formOk || !checkOk || !frageOk) throw new Error("Plan unvollständig");
 }
 function aufbauen(mitSitzung){
-  ({plan, trainings} = zwischenstand());
+  let fehler;
+  ({plan, trainings, fehler} = zwischenstand());
+  datenFehler = istLokal() ? fehler : null;
+  verloren.forEach(merkeTraining);
   heute = ortsdatum();
   if (plan) ui.week = clampWeek(weekNow());
   if (!(mitSitzung && fortsetzen())) laden();

@@ -5,6 +5,7 @@ Haltezeiten-Tracker für Front Lever, Planche und Handstand. Läuft als Web-App 
 - Adresse: https://hlpr14.github.io/statik/ (GitHub Pages, Branch `main`, Wurzelordner)
 - Trainingsplan und Trainingsdaten liegen nicht hier, sondern in einem privaten Repo. Die App liest und schreibt dort direkt über die GitHub-API.
 - Der Zugangsschlüssel liegt nur im Speicher des Geräts.
+- Ohne Schlüssel läuft die App ganz auf dem Gerät: Plan aus der Einrichtung, Trainings im Speicher des Browsers, Sicherung als Datei.
 
 ## Dateien
 
@@ -14,6 +15,9 @@ Haltezeiten-Tracker für Front Lever, Planche und Handstand. Läuft als Web-App 
 | `app.js` | Bildschirme, Training, Leiste und Zoom |
 | `regeln.js` | Plan-Regeln als reine Funktionen: Tag, Stand, Streak |
 | `speicher.js` | Lesen und Schreiben im Daten-Repo, Warteschlange für offline |
+| `einrichtung.js` | Einrichtung ohne Schlüssel und „Plan ändern“ |
+| `freunde.js` | baut aus den Antworten der Einrichtung einen Plan |
+| `inhalt.js` | Stufen, Texte und Regeln für Pläne ohne Daten-Repo |
 | `sw.js` | App offline verfügbar machen |
 | `DESIGN.md` | Regeln für Farben, Bewegung und Verhalten |
 | `test/` | `node --test test/*.test.mjs` |

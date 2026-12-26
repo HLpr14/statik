@@ -14,9 +14,10 @@ Wer sich nicht überbietet, bekommt einen weißen Balken. In der unteren Leiste 
 
 ## Bildschirme
 
-- **Heute:** Zeitachse des Tages mit Figuren auf einer eigenen Glaskarte. Gestartet wird mit dem runden Play-Knopf auf der Karte, oben neben „Aufwärmen“.
+- **Heute:** Zeitachse des Tages mit Figuren auf einer eigenen Glaskarte. Gestartet wird mit dem runden Play-Knopf auf der Karte, oben neben „Aufwärmen“. „War krank“ steht klein ganz unten. Nach Fieber zeigt die Seite nur, ab wann es weitergeht.
 - **Plan:** die Woche auf einen Blick, Tippen öffnet den Tag als Blatt von unten.
-- **Pfade:** gestapelte Bausteine je Skill, die Figur erscheint erst beim Antippen.
+- **Pfade:** gestapelte Bausteine je Skill, die Figur erscheint erst beim Antippen. Von einer geschafften Stufe aus geht es von Hand zurück, bestätigt durch einen zweiten Tipp.
+- **Video prüfen:** kleiner Knopf bei der Übung, sobald sie fertig ist. Drei Haken, fehlt einer, die saubere Zeit dazu. Das Video selbst bleibt auf dem Handy.
 - **Training:** eigenes Fenster, das aus der Tageskarte herauswächst. Keine Leiste. Ausgang ist der Knopf unten, in der Pause ist er gesperrt. Fehlen Sätze, fragt die App einmal nach. Sonst endet das Training nur über „Schmerzen“.
 - **Halten:** Eine weiße Fläche steigt mit der Zeit, oben abgerundet, ab dem letzten Mal gelb. Figur und Zahl kehren sich um, wo die Fläche sie kreuzt. Tippen stoppt überall. Am Ziel springt nichts.
 - **Schmerzen:** Im Ergebnis macht Tippen aus dem Knopf einen Schieber, erst Wischen nach rechts bricht das Training ab. Oben im Trainingsfenster steht derselbe Knopf für Schmerzen beim Aufwärmen, in der Pause oder nach dem letzten Satz, dort mit der Frage, wobei es wehtut.
@@ -34,5 +35,6 @@ Wer sich nicht überbietet, bekommt einen weißen Balken. In der unteren Leiste 
 
 ## Ton und Bewegung
 
-- Direkt und mit Fakten, kein Lob, keine Mitteilungen. Nach einer Pause neutral.
+- Direkt und mit Fakten, kein Lob, keine Mitteilungen. Nach einer Pause, nach Krankheit und beim Aufstieg neutral.
+- Seltene Dinge (krank, Video, Klimmzüge, zurück) sind kleine graue Knöpfe und nur da, wenn sie gebraucht werden.
 - Bei „Bewegung reduzieren“ kein Zoom und keine Lupe, bei „Transparenz reduzieren“ deckende Flächen.

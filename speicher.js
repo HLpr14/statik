@@ -1,9 +1,19 @@
+import { bauePlan, pruefeEinrichtung } from "./freunde.js";
+
 const REPO = "https://api.github.com/repos/HLpr14/statik-daten";
 const TOKEN = "statik.token";
 const PLAN = "statik.plan";
 const SCHLANGE = "statik.warteschlange";
 const ZWISCHEN = "statik.trainings";
 const DATUM = /^\d{4}-\d{2}-\d{2}$/;
+const EINRICHTUNG = "statik.einrichtung";
+const LOKAL = "statik.lokal";
+const DEFEKT = "statik.lokal.defekt";
+export const HOECHSTENS = 12e6;
+const HOECHSTENS_TRAININGS = 4000;
+const HOECHSTENS_SAETZE = 5000;
+const AB = "2026-01-01";
+const SKILLS = ["Front Lever", "Planche", "Handstand"];
 
 class SpeicherFehler extends Error {
   constructor(art, text) {
@@ -38,6 +48,237 @@ export function tokenSetzen(token) {
 
 export function tokenLoeschen() {
   localStorage.removeItem(TOKEN);
+}
+
+export const hatSchluessel = () => !!localStorage.getItem(TOKEN);
+// Mit Schlüssel bleibt alles beim Repo, sonst lebt mit Einrichtung alles auf dem Gerät.
+export const istLokal = () => !hatSchluessel() && localStorage.getItem(EINRICHTUNG) !== null;
+
+export function einrichtungLesen() {
+  try {
+    return pruefeEinrichtung(JSON.parse(localStorage.getItem(EINRICHTUNG)));
+  } catch {
+    return null;
+  }
+}
+
+const schreiben = (schluessel, wert) => {
+  try {
+    merken(schluessel, wert);
+  } catch {
+    throw new SpeicherFehler("speicher", "Der Speicher ist voll.");
+  }
+};
+
+const rohSichern = text => {
+  try {
+    localStorage.setItem(DEFEKT, text);
+  } catch {
+    throw new SpeicherFehler("speicher", "Der Speicher ist voll.");
+  }
+};
+
+// Ein einzelner Tag verdrängt nie den weggelegten Rohtext des ganzen Bestands, der ist nicht als Objekt lesbar.
+function tagSichern(tag) {
+  const da = localStorage.getItem(DEFEKT);
+  if (da === null || istObjekt(lesen(DEFEKT, null))) rohSichern(JSON.stringify(tag));
+}
+
+export function einrichtungSpeichern(einrichtung) {
+  let sauber;
+  try {
+    sauber = pruefeEinrichtung(einrichtung);
+  } catch {
+    throw new SpeicherFehler("daten", "Die Einrichtung ist ungültig.");
+  }
+  schreiben(EINRICHTUNG, sauber);
+  return sauber;
+}
+
+export const einrichtungKaputt = () => localStorage.getItem(EINRICHTUNG) !== null && !einrichtungLesen();
+
+const istObjekt = x => typeof x === "object" && x !== null && !Array.isArray(x);
+
+// Das Original der Trainings: ist es unlesbar, wird abgebrochen statt darüber geschrieben.
+function lokaleTrainings() {
+  const roh = localStorage.getItem(LOKAL);
+  if (roh === null) return {};
+  try {
+    const alle = JSON.parse(roh);
+    if (istObjekt(alle)) return alle;
+  } catch {}
+  throw new SpeicherFehler("daten", "Die Trainings auf diesem Gerät sind unlesbar.");
+}
+
+// Nur lokal: ein fertiges Training wird durch einen älteren offenen Stand nicht wieder offen.
+function zusammenLokal(alt, neu) {
+  const alles = zusammenfuehren(alt, neu);
+  if (alles.ende == null && (alt.ende === "fertig" || neu.ende === "fertig")) alles.ende = "fertig";
+  return alles;
+}
+
+const heil = (alle, datum) => Object.hasOwn(alle, datum) && gueltig(alle[datum], datum);
+
+// Ein beschädigter Tag wird durch den neuen Stand ersetzt.
+function lokalZusammen(alle, training) {
+  const { datum } = training;
+  alle[datum] = heil(alle, datum) ? zusammenLokal(alle[datum], training) : training;
+}
+
+function lokalLaden() {
+  try {
+    const eintraege = Object.entries(lokaleTrainings()).sort(([a], [b]) => a.localeCompare(b));
+    const trainings = eintraege.filter(([datum, t]) => gueltig(t, datum)).map(([, t]) => t);
+    const fehler = trainings.length < eintraege.length
+      ? { art: "daten", text: "Ein Training auf diesem Gerät ist beschädigt." } : null;
+    return { trainings, fehler };
+  } catch (f) {
+    return { trainings: [], fehler: meldung(f) };
+  }
+}
+
+function lokalerPlan() {
+  const einrichtung = einrichtungLesen();
+  if (!einrichtung) throw new SpeicherFehler("daten", "Die Einrichtung ist ungültig.");
+  return bauePlan(einrichtung);
+}
+
+// Die Sicherungsdatei ist fremde Eingabe: nur bekannte Felder kommen durch, ein falscher Wert verwirft die ganze Datei.
+const nur = test => w => {
+  if (!test(w)) throw new Error("ungültig");
+  return w;
+};
+const oderNull = pruefe => w => w === null ? null : pruefe(w);
+const zahl = (min, max) => nur(w => Number.isFinite(w) && w >= min && w <= max);
+const ganz = (min, max) => nur(w => Number.isInteger(w) && w >= min && w <= max);
+const eins = (...werte) => nur(w => werte.includes(w));
+const ja = nur(w => typeof w === "boolean");
+// "constructor" und Ähnliches träfen in der App beim Nachschlagen auf Object.prototype.
+const name = nur(w => typeof w === "string" && w.length <= 100 && !(w in {}));
+const echtesDatum = nur(w => typeof w === "string" && DATUM.test(w) && !Number.isNaN(Date.parse(w)) && new Date(w).toISOString().startsWith(w));
+const zeitpunkt = nur(w => typeof w === "string" && w.length <= 40 && !Number.isNaN(Date.parse(w)));
+const liste = (pruefe, max) => w => nur(x => Array.isArray(x) && x.length <= max)(w).map(pruefe);
+const karte = (schluessel, pruefe) => w => Object.fromEntries(
+  Object.entries(nur(x => istObjekt(x) && Object.keys(x).length <= 100)(w)).map(([k, v]) => [schluessel(k), pruefe(v)]));
+const felder = (pruefer, pflicht = []) => w => {
+  nur(x => istObjekt(x) && pflicht.every(k => Object.hasOwn(x, k)))(w);
+  return Object.fromEntries(Object.entries(pruefer).filter(([k]) => Object.hasOwn(w, k)).map(([k, pruefe]) => [k, pruefe(w[k])]));
+};
+
+// Überlange Zeiten werden gekürzt statt verworfen, sie stammen meist von einer vergessenen Uhr.
+const dauer = w => Math.min(zahl(0, Infinity)(w), 36000);
+// Ein Stand aus der Zukunft würde beim Mischen für immer gewinnen.
+const geaendert = w => Date.parse(zeitpunkt(w)) > Date.now() ? new Date().toISOString() : w;
+const SATZ = felder({
+  id: name, geaendert, uebung: name, skill: oderNull(eins(...SKILLS)), stufe: oderNull(name), leichter: ja,
+  art: eins("satz", "test", "schmerz"), nr: ganz(1, 99), ziel: oderNull(dauer), gestoppt: oderNull(dauer), abzug: dauer,
+  sekunden: dauer, sauber: ja, schmerz: ja,
+}, ["id", "geaendert", "uebung", "art", "nr", "sekunden"]);
+const TRAINING = felder({
+  version: eins(1), datum: echtesDatum, art: eins("training", "starttest"), beginn: zeitpunkt, geaendert,
+  ende: oderNull(eins("fertig", "vorzeitig", "schmerz")), saetze: liste(SATZ, HOECHSTENS_SAETZE),
+  videos: karte(name, felder({ haken: oderNull(liste(ja, 20)), sauber_bis: oderNull(dauer) }, ["haken", "sauber_bis"])),
+  krank: oderNull(felder({ fieber: oderNull(echtesDatum) }, ["fieber"])),
+  klimmzuege: oderNull(ganz(0, 100)),
+  stufen: karte(eins(...SKILLS), name),
+  stand: felder({ klimmzuege: oderNull(ganz(0, 60)), liegestuetze: oderNull(ganz(0, 60)), dips: oderNull(ganz(0, 60)) }),
+}, ["datum", "geaendert", "saetze"]);
+
+const tagVon = zeit => [zeit.getFullYear(), zeit.getMonth() + 1, zeit.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+const plus1 = datum => new Date(Date.parse(datum) + 864e5).toISOString().slice(0, 10);
+// Erlaubte Tage in einer Sicherung: ab Anfang 2026 bis morgen.
+const imRahmen = datum => datum >= AB && datum <= plus1(tagVon(new Date()));
+const klemmen = datum => imRahmen(datum) ? datum : datum < AB ? AB : plus1(tagVon(new Date()));
+
+// Dieselbe Prüfung beim Sichern und beim Einlesen: was hinausgeht, kommt auch wieder hinein.
+function pruefeTraining(roh, datum) {
+  const training = TRAINING(roh);
+  nur(t => t.datum === datum && imRahmen(datum) && !(t.krank?.fieber > plus1(datum)))(training);
+  return training;
+}
+
+export function sicherungErstellen(zusatz = []) {
+  const einrichtung = einrichtungLesen();
+  if (!einrichtung) throw new SpeicherFehler("daten", "Es gibt noch keine Einrichtung.");
+  // Eine verstellte Uhr darf die Sicherung nicht unlesbar machen.
+  einrichtung.beginn = klemmen(einrichtung.beginn);
+  for (const f of einrichtung.frueher ?? []) f.bis = klemmen(f.bis);
+  const alle = lokaleTrainings();
+  const nurImSpeicher = new Map(zusatz.map(t => [t.datum, t]));
+  const trainings = {}, fehlt = [];
+  for (const datum of [...new Set([...Object.keys(alle), ...nurImSpeicher.keys()])].sort()) {
+    const fassungen = [];
+    if (Object.hasOwn(alle, datum)) fassungen.push(() => alle[datum]);
+    const neu = nurImSpeicher.get(datum);
+    if (neu) {
+      fassungen.unshift(() => heil(alle, datum) ? zusammenLokal(alle[datum], neu) : neu);
+      fassungen.push(() => neu);
+    }
+    // Scheitert die gemischte Fassung, geht wenigstens die gespeicherte mit.
+    for (const fassung of fassungen) {
+      try {
+        trainings[datum] = pruefeTraining(fassung(), datum);
+        break;
+      } catch {
+        if (!fehlt.includes(datum)) fehlt.push(datum);
+      }
+    }
+  }
+  // shortcut: über 4000 Trainings oder 12 MB (Jahre an Training) lässt sich die Datei nicht einlesen, dann die Grenzen anheben.
+  const text = JSON.stringify({ art: "statik-sicherung", version: 1, erstellt: new Date().toISOString(), einrichtung, trainings });
+  return { text, fehlt };
+}
+
+// Ab dem Beginn des Geräts gilt seine Aufteilung, für die Zeit davor die aus der Datei.
+function mitVorzeit(geraet, datei) {
+  if (datei.beginn >= geraet.beginn) return geraet;
+  const ab = geraet.beginn, alte = datei.frueher ?? [];
+  const { tage, belegung } = alte.find(f => f.bis >= ab) ?? datei;
+  const frueher = [...alte.filter(f => f.bis < ab), { bis: ab, tage, belegung }, ...(geraet.frueher ?? []).filter(f => f.bis > ab)];
+  return { ...geraet, beginn: datei.beginn, stand: datei.stand, frueher: frueher.slice(-200) };
+}
+
+export function sicherungEinlesen(text) {
+  let einrichtung, dazu;
+  try {
+    nur(t => typeof t === "string" && t.length <= HOECHSTENS && new TextEncoder().encode(t).length <= HOECHSTENS)(text);
+    const datei = JSON.parse(text);
+    nur(d => d?.art === "statik-sicherung" && d.version === 1 && istObjekt(d.trainings)
+      && Object.keys(d.trainings).length <= HOECHSTENS_TRAININGS)(datei);
+    einrichtung = pruefeEinrichtung(datei.einrichtung);
+    nur(e => imRahmen(e.beginn) && (e.frueher ?? []).every(f => imRahmen(f.bis)))(einrichtung);
+    dazu = Object.entries(datei.trainings).map(([datum, t]) => pruefeTraining(t, datum));
+  } catch {
+    throw new SpeicherFehler("datei", "Das ist keine gültige Sicherung.");
+  }
+  const vorher = localStorage.getItem(LOKAL);
+  let alle = {}, unlesbar = false;
+  try {
+    alle = lokaleTrainings();
+  } catch {
+    unlesbar = true;
+  }
+  const da = einrichtungLesen();
+  if (da) {
+    const beginn = da.beginn < einrichtung.beginn ? da.beginn : einrichtung.beginn;
+    einrichtung = Object.keys(alle).length || unlesbar ? mitVorzeit(da, einrichtung) : { ...einrichtung, beginn };
+  }
+  for (const training of dazu) lokalZusammen(alle, training);
+  // Der unlesbare Text wird erst beiseitegelegt, dann überschrieben. Ist dafür kein Platz, gehen die eingelesenen Trainings vor.
+  if (unlesbar) {
+    try {
+      rohSichern(vorher);
+    } catch {}
+  }
+  schreiben(LOKAL, alle);
+  try {
+    schreiben(EINRICHTUNG, einrichtung);
+  } catch (f) {
+    if (vorher === null) localStorage.removeItem(LOKAL);
+    else localStorage.setItem(LOKAL, vorher);
+    throw f;
+  }
+  return { trainings: dazu.length };
 }
 
 async function anfrage(pfad, optionen = {}) {
@@ -111,6 +352,15 @@ async function dateiHolen(pfad) {
 }
 
 export async function planLaden(pruefen = () => {}) {
+  if (istLokal()) {
+    try {
+      const plan = lokalerPlan();
+      pruefen(plan);
+      return { plan, fehler: null };
+    } catch {
+      return { plan: null, fehler: { art: "daten", text: "Aus der Einrichtung lässt sich kein Plan bauen." } };
+    }
+  }
   try {
     const datei = await dateiHolen("plan.json");
     if (!datei) throw unerwartet(404);
@@ -139,8 +389,10 @@ function zusammenfuehren(alt, neu) {
     const sieger = da ? neuer(da, s) : s;
     saetze.set(s.id, (da?.schmerz || s.schmerz) && !sieger.schmerz ? { ...sieger, schmerz: true } : sieger);
   }
-  const sieger = neuer(alt, neu);
-  const alles = { ...(sieger === alt ? neu : alt), ...sieger, saetze: [...saetze.values()] };
+  const sieger = neuer(alt, neu), rest = sieger === alt ? neu : alt;
+  const alles = { ...rest, ...sieger, saetze: [...saetze.values()] };
+  // Zwei Geräte können verschiedene Übungen beantworten.
+  if (rest.videos && sieger.videos) alles.videos = { ...rest.videos, ...sieger.videos };
   if (alt.ende === "schmerz" || neu.ende === "schmerz") alles.ende = "schmerz";
   return alles;
 }
@@ -199,6 +451,7 @@ async function senden() {
 }
 
 export function warteschlangeSenden() {
+  if (istLokal()) return Promise.resolve({ offen: 0, fehler: null });
   return nacheinander(senden);
 }
 
@@ -206,6 +459,17 @@ export function trainingSpeichern(training) {
   const { datum } = training;
   if (typeof datum !== "string" || !DATUM.test(datum) || !Array.isArray(training.saetze))
     return Promise.reject(new SpeicherFehler("daten", "Training mit falschem Datum oder ohne Sätze."));
+  if (istLokal()) {
+    try {
+      const alle = lokaleTrainings();
+      if (Object.hasOwn(alle, datum) && !heil(alle, datum)) tagSichern(alle[datum]);
+      lokalZusammen(alle, training);
+      schreiben(LOKAL, alle);
+    } catch (f) {
+      return Promise.reject(f);
+    }
+    return warteschlangeSenden();
+  }
   // Vor dem ersten await: auch wenn die App gleich geschlossen wird, ist der Satz gesichert.
   const schlange = lesen(SCHLANGE, {});
   schlange[datum] = schlange[datum] ? zusammenfuehren(schlange[datum], training) : training;
@@ -224,6 +488,7 @@ export function trainingSpeichern(training) {
 }
 
 export function trainingsLaden() {
+  if (istLokal()) return Promise.resolve(lokalLaden());
   return nacheinander(async () => {
     let stand = lesen(ZWISCHEN, {});
     let fehler = null;
@@ -270,5 +535,13 @@ function mitSchlange(stand) {
 
 // Stand ohne Netz, zum sofortigen Zeichnen beim Start.
 export function zwischenstand() {
+  if (istLokal()) {
+    const { trainings, fehler } = lokalLaden();
+    try {
+      return { plan: lokalerPlan(), trainings, fehler };
+    } catch (f) {
+      return { plan: null, trainings, fehler: fehler ?? meldung(f) };
+    }
+  }
   return { plan: lesen(PLAN, null), trainings: mitSchlange(lesen(ZWISCHEN, {})) };
 }

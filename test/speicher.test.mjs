@@ -244,6 +244,17 @@ test("Schmerz bleibt beim Zusammenführen, in beide Richtungen", async () => {
   }
 });
 
+test("Video-Antworten von zwei Geräten: je Übung, die spätere gewinnt", async () => {
+  const v = n => ({ haken: null, sauber_bis: n });
+  for (const [alt, neu, X] of [[2, 5, 2], [5, 2, 1]]) {
+    dateien.clear();
+    lager.delete("statik.trainings");
+    ablegen(PFAD, training([], { geaendert: zeit(alt), videos: { A: v(0), X: v(1) } }));
+    await s.trainingSpeichern(training([], { geaendert: zeit(neu), videos: { B: v(0), X: v(2) } }));
+    assert.deepEqual(inhalt(PFAD).videos, { A: v(0), B: v(0), X: v(X) });
+  }
+});
+
 test("kaputte Trainingsdateien werden übersprungen", async () => {
   ablegen(PFAD, training([null]));
   ablegen("training/2000-01-02.json", training([satz("a")], { datum: "2000-01-03" }));
