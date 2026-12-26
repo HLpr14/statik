@@ -1,5 +1,6 @@
 // Oberfläche von Statik: Plan und Trainings kommen zur Laufzeit, die Regeln aus regeln.js.
-import { tokenSetzen, tokenLoeschen, verbindungPruefen, planLaden, trainingsLaden, trainingSpeichern, warteschlangeSenden, zwischenstand, istLokal, hatSchluessel, einrichtungLesen, einrichtungSpeichern, einrichtungKaputt, sicherungErstellen, sicherungEinlesen, HOECHSTENS } from "./speicher.js";
+import { tokenSetzen, tokenLoeschen, verbindungPruefen, planLaden, trainingsLaden, trainingSpeichern, warteschlangeSenden, zwischenstand, istLokal, hatSchluessel, einrichtungLesen, einrichtungSpeichern, einrichtungKaputt, sicherungErstellen, sicherungEinlesen, HOECHSTENS, githubVerbunden, githubTrennen, githubLaden } from "./speicher.js";
+import { verfuegbar, anmeldungStarten, anmeldungOffen, anmeldungPruefen, anmeldungAbbrechen, zugangEinrichten } from "./github.js";
 import { aendern } from "./freunde.js";
 import { einrichtungsAblauf, standZaehler } from "./einrichtung.js";
 import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, zeile, offeneVideos, ausblick, klimmzugFrage, ueberspringen, testReicht } from "./regeln.js";
@@ -63,6 +64,9 @@ const figName = s => testStep(s) ? s.figur ?? "hollow" : s.figur;
 
 /* state */
 let S, ui = {page:"today", sheet:null, back:null, week:0, slide:"", setup:false}, raf = 0, iv = 0, lock = null, schluessel = false, datenFehler = null, neuStand = false;
+/* letzter Abgleich mit GitHub und der Bildschirm dazu */
+let ghStand = null, gh = null, ghUhr = 0, ghLauf = 0;
+const ghMoeglich = () => verfuegbar() && !hatSchluessel();
 /* was sich nicht speichern ließ, je Tag */
 const verloren = new Map();
 const fresh = () => ({started:false, step:0, set:0, ticks:STEPS.map(s => (s.uebungen || []).map(() => false)), phase:"ready", count:5, t0:0, secs:0, clean:true, raw:0, rest:0, restEnd:0, manual:null, aborted:null, finished:false});
@@ -111,17 +115,39 @@ function eintragen(i, entry){
   const satz = {id, geaendert:jetzt(), uebung:s.name, skill:s.skill ?? null, stufe:s.stufe ?? null, leichter:!!s.leichter, art:art(s), nr:i + 1, ziel:testStep(s) ? null : zielVon(s), ...entry};
   T.saetze = [...T.saetze.filter(x => x.id !== id), satz];
 }
-/* wirft trainingSpeichern sofort, wird daraus ein abgelehntes Promise */
-const ablegen = t => new Promise(ja => ja(trainingSpeichern(t)));
+/* wirft trainingSpeichern sofort, wird daraus ein abgelehntes Promise.
+   Lokal liegt das Training gleich auf dem Gerät oder wird gleich abgewiesen: auf GitHub wartet hier nichts */
+function ablegen(t){
+  const p = new Promise(ja => ja(trainingSpeichern(t)));
+  if (!istLokal()) return p;
+  /* nur die Antwort des zuletzt begonnenen Laufs sagt, was oben ist */
+  const lauf = ++ghLauf, verbunden = githubVerbunden();
+  return new Promise((ja, nein) => {
+    p.then(r => { if (lauf === ghLauf && verbunden) ghStand = r; ja(); if (githubVerbunden()) nachziehen(); zeigeStand(); }, nein);
+    setTimeout(ja);
+  });
+}
+/* was der Abgleich von GitHub geholt hat; gezeichnet wird nur ausserhalb von Training und Blatt */
+function nachziehen(){
+  const z = zwischenstand(), vorher = JSON.stringify([plan, trainings]);
+  plan = z.plan ?? plan; trainings = z.trainings;
+  verloren.forEach(merkeTraining);
+  if (training()) merkeTraining(T);
+  if (vorher === JSON.stringify([plan, trainings])) return;
+  neuStand = true;
+  if (!training() && !sheetEl && !ui.setup) render();
+}
 /* ein liegengebliebenes Training noch einmal speichern, erst dann gehen seine Kopien */
 const nachholen = t => ablegen(t).then(() => { if (verloren.get(t.datum) === t) { verloren.delete(t.datum); vergiss(t.datum); } }, () => {});
 /* Speichern darf das Training nie aufhalten. Ergibt, ob es auf dem Gerät liegt */
 function speichern(t = T, neu = true){
   if (neu) t.geaendert = jetzt();
+  /* bis der Abgleich zurück ist, gilt nichts als oben */
+  if (ghStand && !ghStand.fehler) ghStand = null;
   merkeTraining(t); persist();
   const gemeldet = r => {
-    if (schluesselFehler(r.fehler)) schluessel = true; else if (!r.fehler) schluessel = false;
     if (istLokal()) datenFehler = zwischenstand().fehler;
+    else if (schluesselFehler(r.fehler)) schluessel = true; else if (!r.fehler) schluessel = false;
     if (verloren.delete(t.datum)) zeichneStand(); else zeigeStand();
     return true;
   };
@@ -375,10 +401,18 @@ const schluesselFehler = f => ["token","rechte","zugriff","kein-token"].includes
 function standText(){
   if (verloren.size) return "Nicht gespeichert. App offen lassen.";
   if (schluessel) return "Schlüssel prüfen";
-  if (istLokal()) return datenFehler ? "Ein Training ist beschädigt" : "Auf diesem Handy gespeichert";
+  if (istLokal()) return datenFehler ? "Ein Training ist beschädigt" : githubVerbunden() ? ghText() : "Auf diesem Handy gespeichert";
   let n = 0;
   try { n = Object.keys(JSON.parse(localStorage.getItem("statik.warteschlange")) || {}).length; } catch {}
   return n ? n + (n === 1 ? " Training wartet" : " Trainings warten") + " aufs Senden" : "Alles gespeichert";
+}
+function ghText(){
+  const art = ghStand?.fehler?.art;
+  if (art === "token") return "GitHub neu verbinden";
+  if (art === "zugriff") return "Statik darf dein Repo nicht öffnen";
+  if (art === "oeffentlich") return "Dein Repo ist öffentlich, es wird nichts gesendet";
+  if (art === "daten") return "Nicht alles auf GitHub gesichert";
+  return ghStand && !ghStand.offen && !art ? "Auf GitHub gesichert" : "Auf diesem Handy gespeichert, GitHub folgt";
 }
 const zeigeStand = () => app.querySelectorAll("[data-stand]").forEach(e => e.textContent = standText());
 const GESICHERT = "statik.gesichert";
@@ -434,6 +468,7 @@ function einlesen(text){
 function uebernehmenSheet(){
   return sheet("Daten übernehmen", [
     h("h3", {}, "Daten übernehmen"), ...einlesen("Sicherung aus Datei"),
+    ghMoeglich() ? btn("toggle glass", "Von GitHub holen", () => { ui.sheet = null; ghOeffnen(); }) : null,
     btn("toggle glass", "Mit Schlüssel verbinden", () => { ui.sheet = null; ui.setup = true; render(); })
   ], () => { ui.sheet = null; render(); });
 }
@@ -461,7 +496,8 @@ function datenSheet(){
       datenFehler ? P("sec", "Lies deine letzte Sicherung ein.") : null,
       btn("main", "Sicherung speichern", () => sichern(meldung)), meldung,
       ...einlesen("Sicherung einlesen"),
-      btn("toggle glass", "Plan ändern", () => { E.aendern(einrichtungLesen()); ui.sheet = null; ui.setup = "einrichten"; render(); })
+      btn("toggle glass", "Plan ändern", () => { E.aendern(einrichtungLesen()); ui.sheet = null; ui.setup = "einrichten"; render(); }),
+      ...ghKnoepfe()
     ], () => { ui.sheet = null; render(); });
   }
   let sicher = false;
@@ -477,6 +513,18 @@ function datenSheet(){
   ], () => { ui.sheet = null; render(); });
 }
 
+/* im Daten-Blatt: verbinden, oder trennen mit zweitem Tipp */
+function ghKnoepfe(){
+  if (!ghMoeglich()) return [];
+  if (!githubVerbunden()) return [btn("toggle glass", "Mit GitHub sichern", () => { ui.sheet = null; ghOeffnen(); })];
+  const info = h("p", {class:"sec center", role:"status"});
+  let sicher = false;
+  const knopf = btn("toggle glass", "GitHub trennen", () => {
+    if (!sicher) { sicher = true; knopf.textContent = "Wirklich trennen?"; return; }
+    githubTrennen(); ghStand = null; knopf.remove(); info.textContent = "Deine Trainings bleiben auf dem Handy und im Repo."; zeigeStand();
+  });
+  return [ghStand?.fehler?.art === "token" ? btn("toggle glass", "GitHub neu verbinden", () => { ui.sheet = null; ghOeffnen(); }) : null, knopf, info];
+}
 /* Blatt von unten. Ohne onClose ist es nicht wegwischbar. */
 function sheet(label, kids, onClose){
   const box = h("div", {class:"sheet glass", role:"dialog", "aria-modal":"true", "aria-label":label, tabindex:"-1"}, onClose ? h("div", {class:"grip", "aria-hidden":"true"}) : null, ...kids);
@@ -1164,7 +1212,7 @@ function syncSheet(){
   if (key === sheetKey) return false;
   sheetEl?.remove(); sheetKey = key;
   const [kind, a, b] = (key || "").split(":");
-  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "krank" ? krankSheet() : kind === "klimmzuege" ? klimmzugSheet() : kind === "video" ? videoSheet(a, key.split(":").slice(2).join(":")) : kind === "umzug" ? E.verschieben(+a) : kind === "uebernehmen" ? uebernehmenSheet() : kind === "stand" ? standSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
+  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "krank" ? krankSheet() : kind === "klimmzuege" ? klimmzugSheet() : kind === "video" ? videoSheet(a, key.split(":").slice(2).join(":")) : kind === "umzug" ? E.verschieben(+a) : kind === "uebernehmen" ? uebernehmenSheet() : kind === "stand" ? standSheet() : kind === "leer" ? leerSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
   if (sheetEl) {
     app.append(sheetEl);
     const box = sheetEl.firstChild;
@@ -1219,6 +1267,117 @@ function setupScreen(){
     P("sec", "Füge den Schlüssel ein, den du auf GitHub für statik-daten erzeugt hast. Er bleibt auf diesem Gerät."),
     feld, knopf, meldung, darfZurueck ? weg : null);
 }
+/* Mit GitHub sichern: ein Schritt je Ansicht. Ohne Plan ist es ein neues Handy, dann wird geholt */
+const GH_FEHLER = {offline:"Keine Verbindung. Versuch es gleich noch einmal.", oeffentlich:"Dein Repo statik-trainings ist öffentlich. Stell es auf privat.", speicher:"Der Speicher ist voll.", fehler:"Das hat nicht geklappt. Versuch es später noch einmal."};
+/* gh bleibt dasselbe Objekt, solange der Bildschirm offen ist: daran erkennen Antworten, ob sie noch gelten */
+function ghZeigen(neu){ Object.assign(gh, {meldung:""}, neu); if (ui.setup === "github") render(); ghTakt(); }
+function ghOeffnen(){
+  const offen = anmeldungOffen();
+  gh = {}; ui.setup = "github"; ui.sheet = null;
+  ghZeigen(offen ? {schritt:2, ...offen} : {schritt:1});
+}
+/* auch die Anmeldung endet hier, sonst öffnete jeder Start den Bildschirm wieder */
+/* ohne Plan kann eben die Einrichtung von GitHub gekommen sein: neu aufbauen */
+function ghZurueck(){ clearTimeout(ghUhr); anmeldungAbbrechen(); gh = null; ui.setup = false; if (plan) laden(); else aufbauen(false); }
+/* solange die Seite sichtbar ist, jede Sekunde fragen; den Takt von GitHub hält anmeldungPruefen ein */
+function ghTakt(){
+  clearTimeout(ghUhr);
+  if (ui.setup === "github" && gh.schritt === 2 && !gh.ende) ghUhr = setTimeout(ghNachsehen, 1000);
+}
+let ghLaeuft = false;
+async function ghNachsehen(){
+  if (ui.setup !== "github" || document.visibilityState !== "visible") return;
+  if (ghLaeuft) return ghTakt();
+  /* verbunden, das Holen läuft: ein zweites Einrichten brächte „Zurück“ mittendrin wieder */
+  if (gh.schritt === 3) return gh.was?.art === "ok" ? undefined : ghEinrichten();
+  if (gh.schritt !== 2 || gh.ende) return;
+  const sitzung = gh;
+  ghLaeuft = true;
+  const r = await anmeldungPruefen().catch(() => "fehler");
+  ghLaeuft = false;
+  if (ui.setup !== "github" || gh !== sitzung) return ghTakt();
+  if (r === null) return ghTakt();
+  if (r === "ok") { ghZeigen({schritt:3, was:null}); return ghEinrichten(); }
+  const ende = {abgelaufen:"Der Code ist abgelaufen.", abgelehnt:"Die Anmeldung wurde abgelehnt.", fehler:GH_FEHLER.fehler}[r];
+  if (ende && !anmeldungOffen()) return ghZeigen({ende});
+  /* der Code gilt noch: weiterfragen */
+  const meldung = r === "offline" || r === "fehler" ? GH_FEHLER[r] : "";
+  if (meldung !== gh.meldung) ghZeigen({meldung}); else ghTakt();
+}
+async function ghAnmelden(){
+  const sitzung = gh;
+  try {
+    const a = await anmeldungStarten();
+    if (gh === sitzung) ghZeigen({schritt:2, ...a, ende:null});
+  } catch (f) {
+    if (gh === sitzung) ghZeigen({schritt:1, ende:null, meldung:GH_FEHLER[f.art] ?? GH_FEHLER.fehler});
+  }
+}
+async function ghEinrichten(){
+  if (ghLaeuft) return;
+  const sitzung = gh;
+  ghLaeuft = true;
+  const r = await zugangEinrichten().catch(() => ({art:"fehler"}));
+  ghLaeuft = false;
+  if (ui.setup !== "github" || gh !== sitzung) return;
+  if (r.art === "ok") return ghFertig(r.stand);
+  if (r.art === "token") { anmeldungAbbrechen(); return ghZeigen({schritt:1, meldung:"Melde dich noch einmal an."}); }
+  ghZeigen({was:r, meldung:GH_FEHLER[r.art] ?? ""});
+}
+async function ghFertig(stand){
+  const sitzung = gh;
+  clearTimeout(ghUhr);
+  ghZeigen({was:{art:"ok"}});
+  let geholt = null;
+  if (!plan) {
+    geholt = await githubLaden().catch(() => ({fehler:{}}));
+    if (gh !== sitzung) return;
+    if (geholt.fehler) return ghZeigen({was:{art:"fehler"}, meldung:GH_FEHLER[geholt.fehler.art] ?? GH_FEHLER.fehler});
+  }
+  ghStand = stand ?? null;
+  gh = null; ui.setup = false; E.vergessen(); aufbauen(false);
+  if (!plan) { ui.eingelesen = null; ui.geholt = geholt?.trainings ?? 0; return openSheet("leer", null); }
+  if (geholt?.trainings != null) ui.eingelesen = geholt.trainings + (geholt.trainings === 1 ? " Training von GitHub geholt." : " Trainings von GitHub geholt.");
+  openSheet("daten", "daten");
+  abgleichen();
+}
+function ghScreen(){
+  const link = (klasse, text, href, extra = {}) => h("a", {class:klasse, href, target:"_blank", rel:"noopener", ...extra}, text);
+  const status = text => h("p", {class:"sec center", role:"status"}, text);
+  let kids;
+  if (gh.schritt === 1) {
+    const los = btn("main", "Bei GitHub anmelden", () => { los.disabled = true; ghAnmelden(); });
+    kids = [P("sec", "Deine Trainings liegen dann zusätzlich in einem privaten Repo in deinem GitHub-Konto. Mit einem neuen Handy holst du sie dir zurück."),
+      los, link("quietbtn link", "Noch kein Konto? Hier anlegen", "https://github.com/signup"), status(gh.meldung),
+      P("faint center", "Die Anmeldung läuft über einen kleinen Server von Statik. Er speichert nichts.")];
+  } else if (gh.schritt === 2) {
+    kids = gh.ende ? [status(gh.ende), btn("main", "Neuen Code holen", () => { anmeldungAbbrechen(); ghAnmelden(); })]
+      : [h("p", {class:"code"}, gh.code), P("sec center", "Gib diesen Code auf GitHub ein und komm danach hierher zurück."),
+        /* Kopieren im selben Tipp; scheitert es, steht der Code ja da */
+        link("main link", "Code kopieren und GitHub öffnen", gh.adresse, {on:() => { navigator.clipboard?.writeText(gh.code).catch(() => {}); }}),
+        status(gh.meldung || "Warte auf GitHub …")];
+  } else {
+    const art = gh.was?.art, weiter = () => { ghZeigen({was:null}); ghEinrichten(); };
+    if (art === "ok" || !art) kids = [status(art ? "Hole deine Trainings …" : "Richte ein …")];
+    else if (art === "installieren") kids = [P("sec", "Erlaub Statik jetzt, das Repo anzulegen."), link("main link", "Auf GitHub erlauben", gh.was.adresse),
+      P("sec", "Neues Konto: Nimm „All repositories“. Hast du schon andere Repos, wähl „Only select repositories“ und dort ein unwichtiges. GitHub verlangt eins, Statik benutzt es nicht."), btn("toggle glass", "Weiter", weiter)];
+    else if (art === "freigeben") kids = [P("sec", "Statik darf dein Repo statik-trainings nicht öffnen. Gib es in den Einstellungen der App frei."),
+      link("main link", "Repo freigeben", gh.was.adresse), btn("toggle glass", "Weiter", weiter)];
+    else kids = [status(gh.meldung), btn("main", "Weiter", weiter)];
+  }
+  /* während geholt wird, gibt es kein Zurück */
+  return h("div", {class:"screen setup"}, h("h2", {}, "Mit GitHub sichern"), ...kids,
+    gh.was?.art === "ok" ? null : btn("toggle glass", "Zurück", () => {
+      if (gh.schritt === 2 && !gh.ende) { anmeldungAbbrechen(); return ghZeigen({schritt:1}); }
+      ghZurueck();
+    }));
+}
+/* neues Handy ohne Einrichtung im Konto: die Verbindung bleibt, weiter mit der Einrichtung */
+function leerSheet(){
+  const n = ui.geholt;
+  const text = !n ? "In deinem Konto liegt noch nichts." : n + (n === 1 ? " Training geholt. Richte Statik noch ein, es bleibt erhalten." : " Trainings geholt. Richte Statik noch ein, sie bleiben erhalten.");
+  return sheet("Von GitHub holen", [h("h3", {}, "Von GitHub holen"), P("sec", text), btn("main", "Weiter", () => sheetEl.close())], () => { ui.sheet = null; render(); });
+}
 /* Einrichtung für Freunde: speichern, dann mit dem gebauten Plan neu aufbauen */
 function einrichten(antworten, neu){
   /* wer heute schon fertig ist, bekommt die neue Aufteilung ab morgen */
@@ -1227,12 +1386,15 @@ function einrichten(antworten, neu){
   catch (f) { return f.message; }
   if (neu) navigator.storage?.persist?.().catch(() => {});
   E.vergessen(); ui.setup = false; ui.page = "today"; schluessel = false; aufbauen(false);
+  /* vor dem ersten Training: sonst gälte eine neue Einrichtung mehr als die alte im Repo */
+  if (githubVerbunden()) abgleichen();
 }
 const E = einrichtungsAblauf({h, btn, P, sheet, figure, figbox, kaputt:einrichtungKaputt,
   render:key => { ui.sheet = null; ui.back = key ?? null; render(); },
   blatt:d => openSheet("umzug:" + d, "umzug" + d),
   zu:() => sheetEl.close(),
   uebernehmen:() => openSheet("uebernehmen", "uebernehmen"),
+  github:ghMoeglich, zuGithub:() => ghOeffnen(),
   fertig:einrichten,
   abbrechen:() => { ui.setup = false; render(); }
 });
@@ -1247,7 +1409,7 @@ function render(){
   ui.tick = ui.rest = ui.count = ui.mounted = null;
   const scroll = view.querySelector(".screen,.ebody")?.scrollTop || 0;
   const hold = S.phase === "countdown" || S.phase === "holding" || S.phase === "result";
-  view.replaceChildren(ui.setup === "einrichten" ? E.ansicht() : ui.setup ? setupScreen() : hold ? holdScreen() : home());
+  view.replaceChildren(ui.setup === "einrichten" ? E.ansicht() : ui.setup === "github" ? ghScreen() : ui.setup ? setupScreen() : hold ? holdScreen() : home());
   nav.hidden = ui.setup || hold || training();
   tabs.forEach(b => b.dataset.page === ui.page ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   place();
@@ -1305,15 +1467,17 @@ async function abgleichen(){
     const hatte = !!plan, vorher = JSON.stringify([plan, trainings]);
     const offen = [...verloren.values()];
     for (const t of offen) await nachholen(t);
+    const lauf = ++ghLauf, verbunden = githubVerbunden();
     const a = await warteschlangeSenden(), b = await planLaden(pruefen), c = await trainingsLaden();
-    schluessel = [a, b, c].some(r => schluesselFehler(r.fehler));
+    if (!istLokal()) ghStand = null; else if (lauf === ghLauf && verbunden) ghStand = a;
+    schluessel = !istLokal() && [a, b, c].some(r => schluesselFehler(r.fehler));
     plan = b.plan ?? plan; trainings = c.trainings;
     if (hatSchluessel() && b.plan && !b.fehler) localStorage.removeItem(UNGEPRUEFT);
     datenFehler = istLokal() ? c.fehler : null;
     verloren.forEach(merkeTraining);
     if (training()) merkeTraining(T);
     if (vorher !== JSON.stringify([plan, trainings])) neuStand = true;
-    if (!hatte && plan) { ui.setup = false; ui.week = clampWeek(weekNow()); }
+    if (!hatte && plan) { ui.week = clampWeek(weekNow()); if (ui.setup !== "github") ui.setup = false; }
     if (neuStand && plan && !training() && !sheetEl && !ui.setup) render(); else if (offen.length && !verloren.size) zeichneStand(); else zeigeStand();
   } catch {} finally { laeuft = false; }
 }
@@ -1324,6 +1488,7 @@ document.addEventListener("visibilitychange", () => {
     stop(); if (verloren.has(T.datum)) persist(true); else forget(); schlaf(); ui.sheet = null; laden(); zuletzt = 0;
   } else if (training()) wach();
   else if (!ui.setup && ortsdatum() !== heute) { ui.sheet = null; laden(); zuletzt = 0; }
+  ghNachsehen();
   if (Date.now() - zuletzt > 60000) abgleichen();
 });
 addEventListener("keydown", e => { document.body.dataset.kb = "1"; if (e.key === "Escape") sheetEl?.close?.(); });
@@ -1360,5 +1525,7 @@ function aufbauen(mitSitzung){
 try { aufbauen(true); } catch {
   try { aufbauen(false); } catch { plan = null; trainings = []; laden(); }
 }
+/* mitten in der Anmeldung geschlossen: dort geht es weiter */
+if (ghMoeglich() && !training() && anmeldungOffen()) ghOeffnen();
 abgleichen();
 navigator.serviceWorker?.register("sw.js").catch(() => {});

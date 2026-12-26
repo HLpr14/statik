@@ -32,7 +32,7 @@ export function standZaehler(h, btn, reps, dann = () => {}){
   });
 }
 
-export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, blatt, zu, uebernehmen, fertig, abbrechen, kaputt}){
+export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, blatt, zu, uebernehmen, fertig, abbrechen, kaputt, github, zuGithub}){
   let E = null, dir = "", trotzdem = false;
 
   /* was aus dem Speicher kommt, muss passen, sonst stürzt jeder Start ab */
@@ -186,7 +186,10 @@ export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, bl
       const tage = Object.fromEntries(trainingDays().map(d => [d, danach(d).trim() || (E.split === "none" ? "" : "Training")]));
       const fehler = fertig({skills:SKILLS.filter(s => E.skills.includes(s)), stand:E.reps, split:E.split, tage, belegung:belegung()}, !E.aendern);
       if (fehler) { meldung.textContent = fehler; if (!meldung.isConnected) document.querySelector(".ebody").append(meldung); }
+      return !fehler;
     };
+    /* der zweite Knopf schließt ab und öffnet dann den Bildschirm */
+    if (n === 8 && github()) { const ab = action; extra = btn("toggle glass", "Auch auf GitHub sichern", () => { if (ab()) zuGithub(); }); }
     if (E.aendern) {
       if (n === 7) main = "Speichern";
       extra = btn("quietbtn", "Abbrechen", () => { E = null; abbrechen(); });

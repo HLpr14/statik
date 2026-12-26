@@ -14,8 +14,10 @@ const HOECHSTENS_TRAININGS = 4000;
 const HOECHSTENS_SAETZE = 5000;
 const AB = "2026-01-01";
 const SKILLS = ["Front Lever", "Planche", "Handstand"];
+const API = "https://api.github.com";
+const GITHUB = "statik.github";
 
-class SpeicherFehler extends Error {
+export class SpeicherFehler extends Error {
   constructor(art, text) {
     super(text);
     this.art = art;
@@ -54,6 +56,25 @@ export const hatSchluessel = () => !!localStorage.getItem(TOKEN);
 // Mit Schlüssel bleibt alles beim Repo, sonst lebt mit Einrichtung alles auf dem Gerät.
 export const istLokal = () => !hatSchluessel() && localStorage.getItem(EINRICHTUNG) !== null;
 
+export function githubZugang() {
+  const g = lesen(GITHUB, null);
+  return g && typeof g.login === "string" && g.login && /^ghu_[A-Za-z0-9_]+$/.test(g.token) ? g : null;
+}
+// Der eigene Schlüssel (statik.token) hat Vorrang.
+export const githubVerbunden = () => !hatSchluessel() && !!githubZugang();
+
+export function githubSetzen({ token, login }) {
+  if (!/^ghu_[A-Za-z0-9_]+$/.test(token) || typeof login !== "string" || !login)
+    throw new SpeicherFehler("token", "Der Zugang hat ein ungültiges Format.");
+  const alt = githubZugang();
+  schreiben(GITHUB, { token, login, einrichtungSha: alt?.login === login ? alt.einrichtungSha : null });
+}
+
+export function githubTrennen() {
+  localStorage.removeItem(GITHUB);
+  localStorage.removeItem("statik.github.anmeldung");
+}
+
 export function einrichtungLesen() {
   try {
     return pruefeEinrichtung(JSON.parse(localStorage.getItem(EINRICHTUNG)));
@@ -79,9 +100,15 @@ const rohSichern = text => {
 };
 
 // Ein einzelner Tag verdrängt nie den weggelegten Rohtext des ganzen Bestands, der ist nicht als Objekt lesbar.
+// Mehrere beschädigte Tage sammeln sich als Liste.
 function tagSichern(tag) {
-  const da = localStorage.getItem(DEFEKT);
-  if (da === null || istObjekt(lesen(DEFEKT, null))) rohSichern(JSON.stringify(tag));
+  const da = localStorage.getItem(DEFEKT), alt = lesen(DEFEKT, null);
+  if (da !== null && !istObjekt(alt) && !Array.isArray(alt)) return;
+  const bisher = da === null ? [] : [alt].flat();
+  // Scheitert danach das Speichern, käme derselbe Tag bei jedem Versuch noch einmal dazu.
+  if (bisher.some(t => JSON.stringify(t) === JSON.stringify(tag))) return;
+  const tage = [...bisher, tag];
+  rohSichern(JSON.stringify(tage.length === 1 ? tag : tage));
 }
 
 export function einrichtungSpeichern(einrichtung) {
@@ -197,12 +224,24 @@ function pruefeTraining(roh, datum) {
   return training;
 }
 
-export function sicherungErstellen(zusatz = []) {
+// Die eigene Einrichtung, so dass andere sie annehmen: eine verstellte Uhr darf die Sicherung nicht unlesbar machen.
+function einrichtungFuerAndere() {
   const einrichtung = einrichtungLesen();
-  if (!einrichtung) throw new SpeicherFehler("daten", "Es gibt noch keine Einrichtung.");
-  // Eine verstellte Uhr darf die Sicherung nicht unlesbar machen.
+  if (!einrichtung) return null;
   einrichtung.beginn = klemmen(einrichtung.beginn);
   for (const f of einrichtung.frueher ?? []) f.bis = klemmen(f.bis);
+  return einrichtung;
+}
+
+function pruefeFremdeEinrichtung(roh) {
+  const einrichtung = pruefeEinrichtung(roh);
+  nur(e => imRahmen(e.beginn) && (e.frueher ?? []).every(f => imRahmen(f.bis)))(einrichtung);
+  return einrichtung;
+}
+
+export function sicherungErstellen(zusatz = []) {
+  const einrichtung = einrichtungFuerAndere();
+  if (!einrichtung) throw new SpeicherFehler("daten", "Es gibt noch keine Einrichtung.");
   const alle = lokaleTrainings();
   const nurImSpeicher = new Map(zusatz.map(t => [t.datum, t]));
   const trainings = {}, fehlt = [];
@@ -238,6 +277,13 @@ function mitVorzeit(geraet, datei) {
   return { ...geraet, beginn: datei.beginn, stand: datei.stand, frueher: frueher.slice(-200) };
 }
 
+// Treffen zwei Einrichtungen aufeinander: ohne Training hier gilt die fremde, sonst bleibt die eigene Aufteilung.
+function einrichtungMischen(da, dazu, hatTrainings) {
+  if (!da) return dazu;
+  const beginn = da.beginn < dazu.beginn ? da.beginn : dazu.beginn;
+  return hatTrainings ? mitVorzeit(da, dazu) : { ...dazu, beginn };
+}
+
 export function sicherungEinlesen(text) {
   let einrichtung, dazu;
   try {
@@ -245,8 +291,7 @@ export function sicherungEinlesen(text) {
     const datei = JSON.parse(text);
     nur(d => d?.art === "statik-sicherung" && d.version === 1 && istObjekt(d.trainings)
       && Object.keys(d.trainings).length <= HOECHSTENS_TRAININGS)(datei);
-    einrichtung = pruefeEinrichtung(datei.einrichtung);
-    nur(e => imRahmen(e.beginn) && (e.frueher ?? []).every(f => imRahmen(f.bis)))(einrichtung);
+    einrichtung = pruefeFremdeEinrichtung(datei.einrichtung);
     dazu = Object.entries(datei.trainings).map(([datum, t]) => pruefeTraining(t, datum));
   } catch {
     throw new SpeicherFehler("datei", "Das ist keine gültige Sicherung.");
@@ -258,11 +303,7 @@ export function sicherungEinlesen(text) {
   } catch {
     unlesbar = true;
   }
-  const da = einrichtungLesen();
-  if (da) {
-    const beginn = da.beginn < einrichtung.beginn ? da.beginn : einrichtung.beginn;
-    einrichtung = Object.keys(alle).length || unlesbar ? mitVorzeit(da, einrichtung) : { ...einrichtung, beginn };
-  }
+  einrichtung = einrichtungMischen(einrichtungLesen(), einrichtung, Object.keys(alle).length || unlesbar);
   for (const training of dazu) lokalZusammen(alle, training);
   // Der unlesbare Text wird erst beiseitegelegt, dann überschrieben. Ist dafür kein Platz, gehen die eingelesenen Trainings vor.
   if (unlesbar) {
@@ -281,12 +322,14 @@ export function sicherungEinlesen(text) {
   return { trainings: dazu.length };
 }
 
-async function anfrage(pfad, optionen = {}) {
-  const token = localStorage.getItem(TOKEN);
+const eigenesRepo = () => ({ repo: REPO, token: localStorage.getItem(TOKEN) });
+export const githubAnfrage = (token, pfad, optionen) => anfrage(pfad, optionen, { repo: API, token });
+
+async function anfrage(pfad, optionen = {}, { repo, token } = eigenesRepo()) {
   if (!token) throw new SpeicherFehler("kein-token", "Kein Token hinterlegt.");
   let antwort, text;
   try {
-    antwort = await fetch(REPO + pfad, {
+    antwort = await fetch(repo + pfad, {
       ...optionen,
       // GitHub erlaubt 60 s Caching; eine alte sha führt sonst zu dauernden Konflikten.
       cache: "no-store",
@@ -299,7 +342,7 @@ async function anfrage(pfad, optionen = {}) {
   }
   const s = antwort.status;
   if (s === 401) throw new SpeicherFehler("token", "Der Token ist ungültig oder abgelaufen.");
-  if (s === 429 || (s === 403 && antwort.headers.get("x-ratelimit-remaining") === "0"))
+  if (s === 429 || (s === 403 && (antwort.headers.get("x-ratelimit-remaining") === "0" || repo !== REPO && antwort.headers.has("retry-after"))))
     throw new SpeicherFehler("limit", "GitHub bremst gerade, bitte später erneut.");
   if (s === 403) throw new SpeicherFehler("rechte", "Der Token darf das nicht.");
   let daten = null;
@@ -340,8 +383,8 @@ const ausBase64 = b64 => new TextDecoder().decode(Uint8Array.from(atob(b64), z =
 
 const meldung = f => ({ art: f.art ?? "daten", text: f.message });
 
-async function dateiHolen(pfad) {
-  const r = await anfrage("/contents/" + pfad);
+async function dateiHolen(pfad, zugang) {
+  const r = await anfrage("/contents/" + pfad, {}, zugang);
   if (r.status === 404) return null;
   if (!r.ok) throw unerwartet(r.status);
   try {
@@ -450,8 +493,184 @@ async function senden() {
   return { offen: Object.keys(lesen(SCHLANGE, {})).length, fehler };
 }
 
+// Feste Form, sonst schreiben zwei Geräte endlos gegeneinander.
+const sortiert = x => Array.isArray(x) ? x.map(sortiert)
+  : istObjekt(x) ? Object.fromEntries(Object.keys(x).sort().map(k => [k, sortiert(x[k])])) : x;
+const fest = x => JSON.stringify(sortiert(x), null, 2) + "\n";
+const vor = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const festesTraining = t => fest({ ...t, saetze: [...t.saetze].sort((a, b) => vor(a.geaendert, b.geaendert) || vor(a.id, b.id)) });
+
+async function blobSha(inhalt) {
+  const bytes = new TextEncoder().encode(inhalt);
+  const kopf = new TextEncoder().encode("blob " + bytes.length + "\0");
+  const summe = await crypto.subtle.digest("SHA-1", new Uint8Array([...kopf, ...bytes]));
+  return Array.from(new Uint8Array(summe), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Nach "Trennen" wird nichts mehr geschrieben, auch nicht mitten im Lauf.
+function nochVerbunden(zugang) {
+  if (githubZugang()?.token !== zugang.token) throw new SpeicherFehler("getrennt", "GitHub ist getrennt.");
+}
+
+async function ablegen(pfad, inhalt, sha, zugang) {
+  nochVerbunden(zugang);
+  const r = await anfrage("/contents/" + pfad, {
+    method: "PUT",
+    body: JSON.stringify({ message: "Statik " + pfad, content: zuBase64(inhalt), sha }),
+  }, zugang);
+  if (r.ok) return r.daten.content.sha;
+  if (r.status === 409 || r.status === 422) return null;
+  throw unerwartet(r.status);
+}
+
+const KONFLIKT = () => new SpeicherFehler("konflikt", "Die Datei ändert sich ständig, später erneut.");
+
+async function einrichtungAbgleichen(zugang) {
+  for (let versuch = 0; versuch <= 3; versuch++) {
+    const datei = await dateiHolen("einrichtung.json", zugang);
+    let oben = null;
+    if (datei) {
+      try {
+        oben = pruefeFremdeEinrichtung(datei.inhalt);
+      } catch {
+        throw new SpeicherFehler("daten", "einrichtung.json im Repo ist ungültig.");
+      }
+    }
+    const roh = localStorage.getItem(EINRICHTUNG);
+    const da = einrichtungFuerAndere();
+    const daSha = da && await blobSha(fest(da));
+    // Während des Rechnens geändert: noch einmal.
+    if (localStorage.getItem(EINRICHTUNG) !== roh) continue;
+    const gemerkt = githubZugang()?.einrichtungSha;
+    let neu = da;
+    if (oben && (!da || datei.sha !== daSha && datei.sha !== gemerkt)) {
+      neu = !da || daSha === gemerkt ? oben : einrichtungMischen(da, oben, Object.keys(lokaleTrainings()).length);
+      nochVerbunden(zugang);
+      if (neu !== da) schreiben(EINRICHTUNG, neu);
+    }
+    if (!neu) return;
+    const inhalt = fest(neu);
+    let sha = await blobSha(inhalt);
+    if (sha !== datei?.sha) sha = await ablegen("einrichtung.json", inhalt, datei?.sha, zugang);
+    if (!sha) continue;
+    const g = githubZugang();
+    if (g?.token === zugang.token) schreiben(GITHUB, { ...g, einrichtungSha: sha });
+    return;
+  }
+  throw KONFLIKT();
+}
+
+// Stand eines Tages auf dem Gerät als Dateiinhalt, null wenn er fehlt oder beschädigt ist.
+function eigenerInhalt(alle, datum) {
+  try {
+    return festesTraining(pruefeTraining(alle[datum], datum));
+  } catch {
+    return null;
+  }
+}
+
+async function tagAbgleichen(datum, obenDa, zugang) {
+  const pfad = "training/" + datum + ".json";
+  for (let versuch = 0; versuch <= 3; versuch++) {
+    const datei = obenDa || versuch ? await dateiHolen(pfad, zugang) : null;
+    let oben = null;
+    if (datei) {
+      try {
+        oben = pruefeTraining(datei.inhalt, datum);
+      } catch {
+        throw new SpeicherFehler("daten", pfad + " im Repo ist ungültig.");
+      }
+    }
+    nochVerbunden(zugang);
+    // Ab hier bis zum Schreiben kein await: ein gerade gespeicherter Satz ginge sonst verloren.
+    const alle = lokaleTrainings();
+    const vorher = JSON.stringify(alle[datum]);
+    if (oben) {
+      if (Object.hasOwn(alle, datum) && !heil(alle, datum)) tagSichern(alle[datum]);
+      lokalZusammen(alle, oben);
+    }
+    try {
+      alle[datum] = pruefeTraining(alle[datum], datum);
+    } catch {
+      throw new SpeicherFehler("daten", "Das Training vom " + datum + " auf diesem Gerät ist beschädigt.");
+    }
+    if (JSON.stringify(alle[datum]) !== vorher) schreiben(LOKAL, alle);
+    const inhalt = festesTraining(alle[datum]);
+    if (datei && await blobSha(inhalt) === datei.sha) return;
+    if (await ablegen(pfad, inhalt, datei?.sha, zugang)) return;
+  }
+  throw KONFLIKT();
+}
+
+// Fehler von GitHub heißen nie "speicher": das Training liegt ja auf dem Gerät.
+const ARTEN = ["token", "zugriff", "oeffentlich", "offline", "limit", "daten"];
+const githubMeldung = f => ({ art: ARTEN.includes(f.art) ? f.art : f.art === "rechte" ? "zugriff" : "offline", text: f.message });
+
+async function githubAbgleich() {
+  const g = githubZugang();
+  if (!g || hatSchluessel()) return { offen: 0, fehler: null };
+  const zugang = { repo: API + "/repos/" + encodeURIComponent(g.login) + "/statik-trainings", token: g.token };
+  let fehler = null, offen = null;
+  try {
+    const repo = await anfrage("", {}, zugang);
+    if (!repo.ok) throw unerwartet(repo.status);
+    if (repo.daten.private !== true) throw new SpeicherFehler("oeffentlich", "Das Repo ist öffentlich.");
+    // Vor den Trainings: die Regel fragt, ob hier schon trainiert wurde.
+    try {
+      await einrichtungAbgleichen(zugang);
+    } catch (f) {
+      if (f.art !== "daten") throw f;
+      fehler = githubMeldung(f);
+    }
+    const liste = await anfrage("/contents/training", {}, zugang);
+    if (liste.status !== 404 && !(liste.ok && Array.isArray(liste.daten))) throw unerwartet(liste.status);
+    // shortcut: die Contents-API listet höchstens 1000 Dateien, danach auf die Trees-API wechseln.
+    const oben = new Map((liste.ok ? liste.daten : [])
+      .map(({ name, sha }) => [/^(\d{4}-\d{2}-\d{2})\.json$/.exec(name)?.[1], sha]).filter(([datum]) => datum));
+    const alle = lokaleTrainings();
+    const ungleich = [];
+    for (const datum of [...new Set([...Object.keys(alle), ...oben.keys()])].sort()) {
+      const inhalt = Object.hasOwn(alle, datum) ? eigenerInhalt(alle, datum) : null;
+      if (!inhalt || await blobSha(inhalt) !== oben.get(datum)) ungleich.push(datum);
+    }
+    offen = new Set(ungleich.filter(datum => Object.hasOwn(alle, datum)));
+    for (const datum of ungleich) {
+      // Inzwischen getrennt: nichts mehr senden.
+      if (githubZugang()?.token !== g.token) break;
+      try {
+        await tagAbgleichen(datum, oben.has(datum), zugang);
+        offen.delete(datum);
+      } catch (f) {
+        if (f.art !== "daten") throw f;
+        fehler = githubMeldung(f);
+      }
+    }
+  } catch (f) {
+    fehler = githubMeldung(f);
+  }
+  let anzahl = offen?.size;
+  if (anzahl === undefined) {
+    // Ohne Liste von oben ist unbekannt, was fehlt: alle Tage gelten als offen.
+    try {
+      anzahl = Object.keys(lokaleTrainings()).length;
+    } catch {
+      anzahl = 0;
+    }
+  }
+  return { offen: anzahl, fehler };
+}
+
+export async function githubLaden() {
+  if (!githubVerbunden()) return { fehler: { art: "token", text: "Nicht mit GitHub verbunden." } };
+  const { fehler } = await nacheinander(githubAbgleich);
+  if (fehler && fehler.art !== "daten") return { fehler };
+  const trainings = lokalLaden().trainings.length;
+  if (trainings || einrichtungLesen()) return { trainings };
+  return fehler ? { fehler } : { leer: true };
+}
+
 export function warteschlangeSenden() {
-  if (istLokal()) return Promise.resolve({ offen: 0, fehler: null });
+  if (istLokal()) return githubVerbunden() ? nacheinander(githubAbgleich) : Promise.resolve({ offen: 0, fehler: null });
   return nacheinander(senden);
 }
 

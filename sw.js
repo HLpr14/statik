@@ -1,9 +1,9 @@
 // Startet immer sofort aus dem Speicher. Eine neue Fassung lädt der Browser im Hintergrund als Ganzes,
 // sie gilt ab dem nächsten Start. Auslöser ist ein neuer STAND, test/sw.test.mjs nennt den richtigen.
 const PRAEFIX = "statik-";
-const STAND = "fb3e33673d";
+const STAND = "0f29a8d61b";
 const CACHE = PRAEFIX + STAND;
-const HUELLE = ["./", "index.html", "app.js", "regeln.js", "speicher.js", "freunde.js", "inhalt.js", "einrichtung.js", "manifest.webmanifest",
+const HUELLE = ["./", "index.html", "app.js", "regeln.js", "speicher.js", "freunde.js", "inhalt.js", "einrichtung.js", "github.js", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-512-maskable.png", "icons/start.png"];
 
 self.addEventListener("install", e => {

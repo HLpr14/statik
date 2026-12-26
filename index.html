@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.github.com https://statik-server.hlpr14.workers.dev; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#000000">
@@ -246,6 +246,10 @@ button.pille{white-space:nowrap}
 h1{font-size:40px;line-height:1.1}
 .main:disabled{background:var(--glass);color:var(--faint);cursor:default}
 .quietbtn{display:block;width:100%;color:var(--sec);font-size:15px;flex:none}
+a.link{text-align:center;text-decoration:none;line-height:56px}
+a.quietbtn.link{line-height:44px}
+a.main.link{color:#000}
+.code{font:700 38px var(--round);letter-spacing:.06em;text-align:center;user-select:all;-webkit-user-select:all}
 .einrichtung{position:absolute;inset:0;display:flex;flex-direction:column;padding:calc(8px + env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom))}
 .top{display:flex;align-items:center;gap:8px;min-height:44px;flex:none}
 .top .arrow,.top .gap{width:44px;flex:none}
