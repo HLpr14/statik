@@ -90,9 +90,15 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 .hilfe::after{content:"";position:absolute;inset:-12px}
 .fest{white-space:nowrap}
 .detail .hilfe{margin-right:-30px}
-.sheet>.figbox{height:170px;flex:none}
+.sheet>.figbox{height:170px;flex:none;position:relative;container-type:size}
 @media (max-height:700px){.sheet>.figbox{height:130px}}
-.form{display:grid;grid-template-columns:84px 1fr;gap:10px 12px;font-size:16px;line-height:21px}
+.punkt{position:absolute;width:44px;height:44px;transform:translate(-50%,-50%);border-radius:50%}
+.punkt:before{content:"";position:absolute;inset:calc(50% - var(--ring) - 4px);border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.35)}
+.punkt[aria-pressed=true]:before{box-shadow:inset 0 0 0 2.5px #fff}
+.form{font-size:16px;line-height:21px}
+.form>div{display:grid;grid-template-columns:84px 1fr;gap:12px;padding:5px 10px;margin:0 -10px;border-radius:12px;scroll-margin:16px 0;transition:color .2s,background-color .2s}
+.form.wahl>div{color:var(--sec)}
+.form.wahl>.an{color:#fff;background:rgba(255,255,255,.12)}
 .form dt{font-weight:600}
 
 /* zeitachse */

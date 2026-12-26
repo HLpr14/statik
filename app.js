@@ -378,7 +378,9 @@ function figure(name, lot){
   /* Kontaktpunkte neben den Händen */
   const extra = name === "frogstand" ? [j.A[1], "Knie auf den Ellenbogen"] : name === "lean" ? [j.A[2], "Zehen am Boden"] : name === "wallHandstand" ? [j.A[2], "Zehen an der Wand"] : null;
   const contacts = back ? [[j.hip[0], ground]] : extra ? [j.hand, extra[0]] : [j.hand];
-  const svg = h("svg", {class:"fig", role:"img", "aria-label":NAMES[name] + ", Kontakt: " + (back ? "unterer Rücken am Boden" : "Hände " + (lever ? "an der Klimmzugstange" : para ? "auf den Parallettes" : "am Boden") + (extra ? ", " + extra[1] : "")), preserveAspectRatio:"xMidYMid meet"});
+  const namen = back ? ["unterer Rücken am Boden"] : ["Hände " + (lever ? "an der Klimmzugstange" : para ? "auf den Parallettes" : "am Boden"), ...(extra ? [extra[1]] : [])];
+  const svg = h("svg", {class:"fig", role:"img", "aria-label":NAMES[name] + ", Kontakt: " + namen.join(", "), preserveAspectRatio:"xMidYMid meet"});
+  svg.kontakte = contacts.map((p, i) => [p, namen[i]]);
   const line = (pts, w, c) => h("s:polyline", {points:pts.map(p => p.map(n => n.toFixed(1))).join(" "), fill:"none", stroke:c, "stroke-width":w, "stroke-linecap":"round", "stroke-linejoin":"round"});
   /* each limb: page-coloured rim first, so overlapping limbs stay apart */
   const limb = (parts, col) => [...parts.map(([pts,w]) => line(pts, w+5, "#000")), ...parts.map(([pts,w]) => line(pts, w, col))];
@@ -418,6 +420,7 @@ function figure(name, lot){
     xs.push(x - 1.9*fs);
   }
   const disc = ([cx,cy], r, fill) => h("s:circle", {cx, cy, r:r*k, fill});
+  svg.ring = 10.5*k;
   svg.append(...limb(leg(j.B), "#5A5A60"), ...limb([[[j.sho,j.hip],17]], "#fff"), ...limb(leg(j.A), "#fff"), joint(j.hip, 6.5), ...(arc ? [arc] : []), /* über Rumpf und Beinen, sonst verdecken sie den Bogen */
     ...limb([[[j.hand,j.el,j.sho],8]], "#fff"), joint(j.sho, 8.5), head(13.5, "#000"), head(11, "#fff"),
     ...contacts.flatMap(c => [disc(c, 10.5, "#000"), disc(c, 8, "#fff"), disc(c, 3.8, "#000")]));
@@ -650,11 +653,30 @@ function mitHilfe(name, knopf){
   const i = name.lastIndexOf(" ") + 1;
   return [name.slice(0, i), h("span", {class:"fest"}, name.slice(i), knopf)];
 }
+/* Welche Zeile der Beschreibung zu welchem Kontaktpunkt gehört, Reihenfolge wie in figure() */
+const KONTAKTZEILE = {frogstand:["Hände","Arme"], lean:["Griff","Körper"], wallHandstand:["Hände","Körper"], handstand:["Hände"], hollow:["Rücken"]};
 function formSheet(figur, i){
   const s = i === "" ? null : STEPS[+i];
+  const paare = plan.beschreibungen[figur], zeilen = paare.map(([wo, wie]) => h("div", {}, h("dt", {}, wo), h("dd", {}, wie))), dl = h("dl", {class:"form"}, ...zeilen);
+  const box = figbox(figur, true), svg = box.firstChild, {x, y, width, height} = svg.viewBox.baseVal;
+  const welche = KONTAKTZEILE[figur] ?? (PARALLETTES.includes(figur) ? ["Griff"] : ["Arme"]), punkte = [];
+  /* Einheiten der viewBox in CSS umgerechnet (preserveAspectRatio meet), stimmt so auch nach dem Drehen */
+  const mass = d => d + " * min(" + 100 / width + "cqw, " + 100 / height + "cqh)", lage = d => "calc(50% + " + mass(d) + ")";
+  svg.kontakte.forEach(([[px, py], name], k) => {
+    const nr = paare.findIndex(([wo]) => wo === welche[k]), zeile = zeilen[nr];
+    if (!zeile) return;
+    const knopf = btn("punkt", "", () => {
+      const an = knopf.getAttribute("aria-pressed") !== "true";
+      punkte.forEach(b => b.setAttribute("aria-pressed", String(an && b === knopf)));
+      zeilen.forEach(z => z.classList.toggle("an", an && z === zeile));
+      dl.classList.toggle("wahl", an);
+      zeile.scrollIntoView({block:"nearest"});
+    }, {"aria-label":name[0].toUpperCase() + name.slice(1) + ": " + paare[nr][1], "aria-pressed":"false", style:"left:" + lage(px - x - width / 2) + ";top:" + lage(py - y - height / 2) + ";--ring:calc(" + mass(svg.ring) + ")"});
+    punkte.push(knopf); box.append(knopf);
+  });
   return sheet("Ausführung " + NAMES[figur], [
     h("h3", {}, NAMES[figur]), s?.leichter && s.name !== NAMES[figur] ? P("sec", "Heute leichter: " + s.name + ". Alles andere bleibt gleich.") : null,
-    figbox(figur, true), h("dl", {class:"form"}, ...plan.beschreibungen[figur].flatMap(([wo, wie]) => [h("dt", {}, wo), h("dd", {}, wie)]))
+    box, dl
   ], () => { ui.sheet = null; render(); });
 }
 function tile(s,i){
