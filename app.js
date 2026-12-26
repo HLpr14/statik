@@ -346,10 +346,10 @@ function resultsText(s,i){
 
 /* figure */
 const POSE = {
-  frogstand:[80,135,16.5,231.5,15,170], lean:[105,105,-29,-29,-29,159], tuckPlanche:[110,110,5,228,2,170],
-  advTuckPlanche:[115,115,0,265,0,170], straddlePlanche:[120,120,0,0,0,170], fullPlanche:[125,125,0,0,0,170],
-  wallHandstand:[87,87,87,87,87,250], handstand:[90,90,90,90,90,250], tuckLever:[250,250,0,128,-30,180],
-  advTuckLever:[250,250,0,90,0,180], hollow:[-12,-12,-16,14,14,140], oneLegLever:[250,250,0,0,0,180], straddleLever:[250,250,0,0,0,180], fullLever:[250,250,0,0,0,180]
+  frogstand:[94,146,27.5,242.5,22,170], lean:[105,105,-29,-29,-29,159], tuckPlanche:[116,116,5,228,2,170],
+  advTuckPlanche:[124,124,0,265,0,170], straddlePlanche:[135,135,0,0,0,170], fullPlanche:[140,140,0,0,0,170],
+  wallHandstand:[81.5,81.5,81.5,81.5,81.5,244.5], handstand:[90,90,90,90,90,250], tuckLever:[244,244,0,128,-30,180],
+  advTuckLever:[236,236,0,90,0,180], hollow:[-12,-12,-16,14,14,140], oneLegLever:[234,234,0,0,0,180], straddleLever:[225,225,0,0,0,180], fullLever:[220,220,0,0,0,180]
 };
 /* Posen auf Parallettes; Levers hängen an der Stange, der Rest steht mit den Händen am Boden */
 const PARALLETTES = ["lean","tuckPlanche","advTuckPlanche","straddlePlanche","fullPlanche"];
@@ -371,7 +371,7 @@ function joints(v){
   const leg = i => { const k = add(hip,46*v[i+2],v[i]); return [hip,k,add(k,46*v[i+2],v[i+1])]; };
   return {hand,el,sho,hip,head,A:leg(4),B:leg(7)};
 }
-function figure(name){
+function figure(name, lot){
   if (!Object.hasOwn(POSE, name)) return null;
   /* Hollow Hold liegt: der Boden ist unter dem unteren Rücken, nicht unter den Händen */
   const v = vec(name), j = joints(v), lever = v[10], para = PARALLETTES.includes(name), back = name === "hollow", ground = back ? j.hip[1] + 8 : para ? 19 : 5;
@@ -389,7 +389,7 @@ function figure(name){
   const gear = (x1,y1,x2,y2,w) => sline(x1,y1,x2,y2,w,"#8E8E93");
   const pts = [j.hand,j.el,j.sho,j.hip,...j.A,...j.B];
   const xs = pts.map(p => p[0]).concat(j.head[0]-11, j.head[0]+11), ys = pts.map(p => p[1]).concat(j.head[1]-11, j.head[1]+11);
-  const wall = name === "wallHandstand" ? 16.5 : null;
+  const wall = name === "wallHandstand" ? 36 : null;
   if (name.endsWith("andstand")) xs.push(-40, wall ?? 40); /* Handstände sind schmal, der Boden braucht Breite */
   /* in großen Posen größer zeichnen, damit der Kern auch in kleinen Figuren sichtbar bleibt */
   const k = Math.max(1, (Math.max(...xs) - Math.min(...xs)) / 160, (Math.max(...ys) - Math.min(...ys)) / 130);
@@ -402,15 +402,31 @@ function figure(name){
     if (wall) svg.append(sline(wall, ground, wall, Math.min(...ys)));
     if (para) svg.append(gear(-26,0,26,0,6), ...[-1,1].flatMap(d => [gear(18*d,2,22*d,16,5), gear(18*d,17,27*d,17,3)]));
   }
+  /* Lot durch die Hände, Bogen und Gradzahl: macht die Neigung der Arme sichtbar, wo es auf sie ankommt */
+  let grad = null, arc = null;
+  if (lot && (para || lever)) {
+    const ende = lever ? Math.max(...ys) + 14 : Math.min(...ys) - 14;
+    ys.push(ende);
+    const l = sline(0, 0, 0, ende, 2*k, "#A1A1A8"); l.setAttribute("stroke-dasharray", 5*k + " " + 5*k); svg.append(l);
+    const lotrecht = lever ? 270 : 90, neigung = Math.abs(v[1] - lotrecht), bogen = add(j.hand, 34, v[1]);
+    arc = h("s:path", {d:"M" + add(j.hand, 34, lotrecht) + "A34 34 0 0 " + (lever ? 1 : 0) + " " + bogen, fill:"none", stroke:"#A1A1A8", "stroke-width":2*k});
+    /* Schriftgröße so, dass sie im Blatt 15 px hat: Maße der .figbox dort */
+    const fs = 15 * Math.max((Math.max(...xs) - Math.min(...xs) + 12) / (Math.min(innerWidth, 430) - 40), (Math.max(...ys) - Math.min(...ys) + 12) / (innerHeight > 700 ? 170 : 130));
+    /* links neben dem Arm: je schräger er ist, desto mehr Abstand brauchen die Ecken der Zahl */
+    const rad = neigung * Math.PI/180, x = bogen[0] - 7/Math.cos(rad) - fs/2*Math.tan(rad) - 2;
+    grad = h("s:text", {x, y:bogen[1] - (lever ? fs*.3 : 0), "text-anchor":"end", "dominant-baseline":"central", "font-size":fs, "font-weight":600, fill:"#fff"}, Math.round(neigung / 5) * 5 + "°");
+    xs.push(x - 1.9*fs);
+  }
   const disc = ([cx,cy], r, fill) => h("s:circle", {cx, cy, r:r*k, fill});
-  svg.append(...limb(leg(j.B), "#5A5A60"), ...limb([[[j.sho,j.hip],17]], "#fff"), ...limb(leg(j.A), "#fff"), joint(j.hip, 6.5),
+  svg.append(...limb(leg(j.B), "#5A5A60"), ...limb([[[j.sho,j.hip],17]], "#fff"), ...limb(leg(j.A), "#fff"), joint(j.hip, 6.5), ...(arc ? [arc] : []), /* über Rumpf und Beinen, sonst verdecken sie den Bogen */
     ...limb([[[j.hand,j.el,j.sho],8]], "#fff"), joint(j.sho, 8.5), head(13.5, "#000"), head(11, "#fff"),
     ...contacts.flatMap(c => [disc(c, 10.5, "#000"), disc(c, 8, "#fff"), disc(c, 3.8, "#000")]));
+  if (grad) svg.append(grad);
   const x0 = Math.min(...xs)-6, y0 = Math.min(...ys)-6;
   svg.setAttribute("viewBox", [x0, y0, Math.max(...xs)+6-x0, Math.max(...ys)+6-y0].join(" "));
   return svg;
 }
-const figbox = name => h("div", {class:"figbox"}, figure(name));
+const figbox = (name, lot) => h("div", {class:"figbox"}, figure(name, lot));
 
 /* wie "Ausschalten" beim iPhone: nur vom Knopf aus und erst ab 90 % */
 function painSlider(fire){
@@ -515,7 +531,7 @@ function timeline(day, steps){
     const eigen = steps === STEPS, active = training() && i === S.step, isWarm = warmStep(s);
     const off = S.aborted != null ? i > S.aborted : S.finished && i >= S.step && !eintraege(s).some(r => r);
     const again = isWarm && eigen && i < S.step && !S.finished;
-    const text = [h("strong", {}, titel(s, steps)), h("div", {class:"num"}, off ? "entfällt" : eigen ? resultsText(s,i) : isWarm ? s.uebungen.length + " Übungen" : holdLine(s))];
+    const text = [h("strong", {}, ...mitHilfe(titel(s, steps), !isWarm && !training() ? hilfe(figName(s), steps === STEPS ? i : null) : null)), h("div", {class:"num"}, off ? "entfällt" : eigen ? resultsText(s,i) : isWarm ? s.uebungen.length + " Übungen" : holdLine(s))];
     const content = active ? (isWarm ? warmTile(s,i) : tile(s,i))
       : !isWarm ? h("div", {class:"exline"}, h("div", {}, ...text), figbox(figName(s)))
       : again ? btn("warmrow", null, () => openSheet("warm:" + i, "warm" + i), {"data-key":"warm" + i})
@@ -626,9 +642,24 @@ function todayBar(secs, last, pct){
   const edge = secs > last ? parseFloat(pct(last)) / parseFloat(pct(secs)) * 100 + "%" : null;
   return h("i", {class:"now", style:"width:" + pct(secs) + (edge ? ";background:linear-gradient(90deg,#fff " + edge + ",var(--accent) " + edge + ")" : "")});
 }
+/* Fragezeichen neben dem Namen, öffnet die richtige Ausführung. i = Schritt von heute, falls die leichtere Form dran ist */
+const hilfe = (figur, i) => plan.beschreibungen?.[figur] ? btn("hilfe", "?", () => openSheet("form:" + figur + ":" + (i ?? ""), "form" + figur + (i ?? "")), {"aria-label":"Ausführung " + NAMES[figur], "data-key":"form" + figur + (i ?? "")}) : null;
+/* letztes Wort und ? brechen nicht getrennt um */
+function mitHilfe(name, knopf){
+  if (!knopf) return [name];
+  const i = name.lastIndexOf(" ") + 1;
+  return [name.slice(0, i), h("span", {class:"fest"}, name.slice(i), knopf)];
+}
+function formSheet(figur, i){
+  const s = i === "" ? null : STEPS[+i];
+  return sheet("Ausführung " + NAMES[figur], [
+    h("h3", {}, NAMES[figur]), s?.leichter && s.name !== NAMES[figur] ? P("sec", "Heute leichter: " + s.name + ". Alles andere bleibt gleich.") : null,
+    figbox(figur, true), h("dl", {class:"form"}, ...plan.beschreibungen[figur].flatMap(([wo, wie]) => [h("dt", {}, wo), h("dd", {}, wie)]))
+  ], () => { ui.sheet = null; render(); });
+}
 function tile(s,i){
   const t = h("div", {class:"tile glass"}), test = testStep(s), ziel = test ? null : zielVon(s), r = results(i), label = test ? "Versuch " : "Satz ";
-  t.append(h("header", {}, h("div", {}, h("h3", {}, titel(s)), P("sec", test ? s.versuche + " Versuche" : "Stufe " + s.stufeNr + " von " + s.stufenVon + ", Ziel\u00a0" + ziel + "\u00a0s")), figbox(figName(s))));
+  t.append(h("header", {}, h("div", {}, h("h3", {}, ...mitHilfe(titel(s), hilfe(figName(s), i))), P("sec", test ? s.versuche + " Versuche" : "Stufe " + s.stufeNr + " von " + s.stufenVon + ", Ziel\u00a0" + ziel + "\u00a0s")), figbox(figName(s))));
   const max = test ? s.skala : ziel * 1.25, pct = v => Math.min(100, v / max * 100) + "%";
   for (let k = 0; k < anzahl(s); k++) {
     const x = r[k], last = test ? null : s.letzte?.[k];
@@ -669,7 +700,7 @@ function pathsView(){
   const pick = (name, i) => {
     ui.pick = [name, i];
     const p = plan.pfade[name], s = p.stufen[i];
-    detail.replaceChildren(figbox(s.figur), h("h3", {}, s.name), P("", (i === p.stufen.length - 1 ? "Ziel: " : "Aufstieg ab ") + limit(s) + (s.vorlaeufig ? " (vorläufig)" : "")), P("sec", status(name, i)));
+    detail.replaceChildren(figbox(s.figur), h("h3", {}, ...mitHilfe(s.name, hilfe(s.figur))), P("", (i === p.stufen.length - 1 ? "Ziel: " : "Aufstieg ab ") + limit(s) + (s.vorlaeufig ? " (vorläufig)" : "")), P("sec", status(name, i)));
     bricks.forEach(([b, key]) => b.setAttribute("aria-pressed", String(key === name + i)));
   };
   const towers = h("div", {class:"towers"}, ...Object.entries(plan.pfade).map(([name,p]) => h("div", {class:"col"}, h("h3", {}, name), ...p.stufen.map((s,i) => {
@@ -855,7 +886,7 @@ function syncSheet(){
   if (key === sheetKey) return false;
   sheetEl?.remove(); sheetKey = key;
   const [kind, a, b] = (key || "").split(":");
-  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : resultSheet();
+  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
   if (sheetEl) {
     app.append(sheetEl);
     const box = sheetEl.firstChild;
@@ -988,7 +1019,9 @@ function pruefen(p){
   const gut = tage.every(t => (t.schritte ?? []).every(bekannt)) && zahlen.every(Number.isFinite)
     && Object.values(p.pfade).every(({aktuell, stufen}) => stufen[aktuell]
       && stufen.every(s => typeof s.name === "string" && Number.isFinite(s.aufstieg.sekunden) && Object.hasOwn(POSE, s.figur)));
-  if (!gut) throw new Error("Plan unvollständig");
+  const b = p.beschreibungen, formOk = b === undefined || b !== null && typeof b === "object" && !Array.isArray(b)
+    && Object.values(b).every(v => Array.isArray(v) && v.length && v.every(z => Array.isArray(z) && z.length === 2 && z.every(x => typeof x === "string")));
+  if (!gut || !formOk) throw new Error("Plan unvollständig");
 }
 function aufbauen(mitSitzung){
   ({plan, trainings} = zwischenstand());

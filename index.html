@@ -85,6 +85,16 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 .giant.dim{color:#555}
 .hint{position:absolute;left:24px;right:24px;bottom:20px;color:var(--sec);font-size:15px}
 
+/* richtige Ausführung */
+.hilfe{position:relative;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:0;min-height:0;margin:-3px 0 0 8px;vertical-align:middle;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor;color:var(--sec);font-size:14px;font-weight:600;line-height:1}
+.hilfe::after{content:"";position:absolute;inset:-12px}
+.fest{white-space:nowrap}
+.detail .hilfe{margin-right:-30px}
+.sheet>.figbox{height:170px;flex:none}
+@media (max-height:700px){.sheet>.figbox{height:130px}}
+.form{display:grid;grid-template-columns:84px 1fr;gap:10px 12px;font-size:16px;line-height:21px}
+.form dt{font-weight:600}
+
 /* zeitachse */
 .screen.today,.screen.plan,.screen.paths{padding-bottom:calc(var(--nav) + 8px)}
 .timeline{margin-top:16px}
