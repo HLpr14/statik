@@ -205,7 +205,7 @@ const TRAINING = felder({
   version: eins(1), datum: echtesDatum, art: eins("training", "starttest"), beginn: zeitpunkt, geaendert,
   ende: oderNull(eins("fertig", "vorzeitig", "schmerz")), saetze: liste(SATZ, HOECHSTENS_SAETZE),
   videos: karte(name, felder({ haken: oderNull(liste(ja, 20)), sauber_bis: oderNull(dauer) }, ["haken", "sauber_bis"])),
-  krank: oderNull(felder({ fieber: oderNull(echtesDatum) }, ["fieber"])),
+  krank: oderNull(felder({ fieber: oderNull(echtesDatum), offen: ja }, ["fieber"])),
   klimmzuege: oderNull(ganz(0, 100)),
   stufen: karte(eins(...SKILLS), name),
   stand: felder({ klimmzuege: oderNull(ganz(0, 60)), liegestuetze: oderNull(ganz(0, 60)), dips: oderNull(ganz(0, 60)) }),

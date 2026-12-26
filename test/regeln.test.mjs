@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, ausblick, offeneVideos, klimmzugFrage } from "../regeln.js";
+import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, istKrank, ausblick, offeneVideos, klimmzugFrage } from "../regeln.js";
 
 // Frei erfunden. 2030-03-04 ist ein Montag.
 const warm = { art: "aufwaermen", name: "Warm", ab_minute: 0, uebungen: ["x"] };
@@ -524,4 +524,28 @@ test("ohne Checklisten, Klimmzug-Frage und Klimmzüge läuft alles weiter", () =
   assert.equal(plant(eins, am(19), am(19), p).schritte[1].filmen, false);
   assert.equal(klimmzugFrage(p, eins, am(25)), null);
   assert.equal(beta([...eins, gut(19)], am(22), p).stufe, "B2");
+});
+
+const start = (d, fieber = null) => nur(d, { krank: { fieber, offen: true } });
+const gesund = (d, fieber = null) => nur(d, { krank: { fieber } });
+
+test("Bin krank: frei bis Bin gesund, künftige Tage normal, die Tage dazwischen bleiben frei", () => {
+  const t = [start(am(5))];
+  assert.equal(istKrank(t, am(4)), false);
+  assert.deepEqual(plant(t, am(8)), { datum: am(8), frei: true, krank: true });
+  assert.equal(plant(t, am(8), am(5)).art, "starttest");
+  const beide = [...t, gesund(am(12))];
+  assert.equal(plant(beide, am(8), am(12)).krank, true);
+  assert.equal(plant(beide, am(12)).frei, false);
+  assert.equal(plant([gesund(am(5))], am(5)).art, "starttest");
+  assert.equal(istKrank([...beide, nur(am(14), { krank: null })], am(14)), false);
+  assert.equal(istKrank([krank(am(5))], am(5)), false);
+});
+
+test("Bin krank: Sätze bleiben, Streak läuft, Fieber sperrt danach", () => {
+  const mitSaetzen = { ...testTag, krank: { fieber: null, offen: true } };
+  assert.equal(plant([mitSaetzen], am(5)).frei, false);
+  assert.equal(streak(plan, [...tage(["04"]), start(am(5))], am(8)).eingefroren, false);
+  assert.deepEqual(plant([start(am(5)), gesund(am(12), am(11))], am(12)), { datum: am(12), frei: true, krankBis: am(13) });
+  assert.deepEqual(plant([start(am(5), am(5))], am(5)), { datum: am(5), frei: true, krankBis: am(7), krank: true });
 });

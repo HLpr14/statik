@@ -161,7 +161,7 @@ test("kaputte Datei ändert nichts", async () => {
     mit({ geaendert: 5 }), mit({ beginn: "gestern" }), mit({ art: "x" }), mit({ ende: "x" }),
     mit({ videos: [] }), mit({ videos: { constructor: { haken: null, sauber_bis: null } } }),
     mit({ videos: { A: { haken: "abc", sauber_bis: null } } }), mit({ videos: { A: null } }),
-    mit({ krank: { fieber: "bald" } }), mit({ krank: {} }), mit({ klimmzuege: "<b>" }), mit({ klimmzuege: 1.5 }),
+    mit({ krank: { fieber: "bald" } }), mit({ krank: {} }), mit({ krank: { fieber: null, offen: "ja" } }), mit({ klimmzuege: "<b>" }), mit({ klimmzuege: 1.5 }),
     mit({ stufen: { "Front Lever": {} } }), mit({ stufen: { x: "Tuck" } }), mit({ stand: { klimmzuege: -1 } }),
     mitSatz({ id: 1 }), mitSatz({ nr: 1e9 }), mitSatz({ sekunden: "1" }), mitSatz({ geaendert: undefined }),
     mitSatz({ skill: "toString" }), mitSatz({ uebung: "x".repeat(101) }), mitSatz({ stufe: "__proto__" }),
@@ -292,4 +292,9 @@ test("kaputte Einrichtung", () => {
   assert.equal(s.zwischenstand().plan, null);
   s.einrichtungSpeichern(einrichtung());
   assert.equal(s.einrichtungKaputt(), false);
+});
+
+test("Bin krank: offen übersteht die Sicherung", () => {
+  s.sicherungEinlesen(sicherung({ "2026-12-28": voll("2026-12-28", { krank: { fieber: null, offen: true } }) }));
+  assert.deepEqual(lokal()["2026-12-28"].krank, { fieber: null, offen: true });
 });

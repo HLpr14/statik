@@ -350,3 +350,11 @@ export const AUFWAERMEN = {
   "Planche": ["Scapula-Liegestütze 1 × 10", "Lockere Liegestütze 1 × 8"],
   "Handstand": ["Scapula-Liegestütze 1 × 10", "Lockere Liegestütze 1 × 8"],
 };
+
+/* Übersicht nach einem Update: jedes Update mit neuen Funktionen bekommt hinten einen Eintrag (nr + 1), reine Fehlerbehebungen keinen. */
+export const NEUES = [
+  {nr:1, punkte:[
+    ["Bestenliste", "Vergleich dich mit deinen Freunden. Du findest sie unter Pfade. Mitmachen ist freiwillig und geht nur mit Code."],
+    ["Bin krank", "Der Knopf steht jetzt neben der Streak. Bis du auf „Bin gesund“ tippst, sind alle Tage frei."]
+  ]}
+];

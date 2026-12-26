@@ -3,7 +3,9 @@ import { tokenSetzen, tokenLoeschen, verbindungPruefen, planLaden, trainingsLade
 import { verfuegbar, anmeldungStarten, anmeldungOffen, anmeldungPruefen, anmeldungAbbrechen, zugangEinrichten } from "./github.js";
 import { aendern } from "./freunde.js";
 import { einrichtungsAblauf, standZaehler } from "./einrichtung.js";
-import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, zeile, offeneVideos, ausblick, klimmzugFrage, ueberspringen, testReicht } from "./regeln.js";
+import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, zeile, offeneVideos, ausblick, klimmzugFrage, ueberspringen, testReicht, istKrank } from "./regeln.js";
+import * as BL from "./liste.js";
+import { PFADE, NEUES } from "./inhalt.js";
 
 const SITZUNG = "statik.sitzung", STUNDEN = 4 * 36e5;
 /* gesetzt, solange der Schlüssel noch nie geprüft wurde */
@@ -145,6 +147,7 @@ function speichern(t = T, neu = true){
   /* bis der Abgleich zurück ist, gilt nichts als oben */
   if (ghStand && !ghStand.fehler) ghStand = null;
   merkeTraining(t); persist();
+  if (BL.veraltet(trainings)) frischeListe();
   const gemeldet = r => {
     if (istLokal()) datenFehler = zwischenstand().fehler;
     else if (schluesselFehler(r.fehler)) schluessel = true; else if (!r.fehler) schluessel = false;
@@ -256,15 +259,26 @@ function endSheet(){
     btn("toggle glass", "Trotzdem beenden", finish)
   ], () => { ui.sheet = null; render(); });
 }
-function krankSheet(){
+/* ein Tipp, ohne Blatt; das Fieber fragt erst „Bin gesund“ */
+function krankMelden(){
+  /* über Mitternacht offen geblieben: nichts in den alten Tag schreiben */
+  if (ortsdatum() !== heute) return laden();
+  ui.vorKrank = {datum:heute, wert:T?.krank ?? null}; ui.back = "krank";
+  ergaenzen(heute, {krank:{fieber:T?.krank?.fieber ?? null, offen:true}}); laden();
+}
+function gesundSheet(){
   const {nach_fieber_tage, faktor} = plan.regeln.pause, meldung = T?.krank;
-  const melden = krank => () => { ergaenzen(heute, {krank}); sheetEl.close(); };
-  return sheet("War krank", [
-    h("h3", {}, "War krank"), P("sec", "Wann hattest du zuletzt Fieber?"),
+  const melden = krank => () => { if (ortsdatum() === heute) ergaenzen(heute, {krank}); sheetEl.close(); };
+  /* nach einem Neustart bleibt vom Stand davor nur das Fieber */
+  /* ist eine ältere Meldung noch offen, war heute vorher „Bin gesund“: ohne die zählte sie wieder */
+  const davor = () => ui.vorKrank?.datum === heute ? ui.vorKrank.wert
+    : istKrank(trainings.filter(t => t.datum < heute), heute) ? {fieber:meldung.fieber ?? null} : meldung.fieber ? {fieber:meldung.fieber} : null;
+  return sheet("Bin gesund", [
+    h("h3", {}, "Bin gesund"), P("sec", "Wann hattest du zuletzt Fieber?"),
     h("div", {}, ...[["Heute", heute], ["Gestern", plusTage(heute, -1)], ["Länger her oder gar nicht", null]].map(([text, fieber]) =>
-      btn("tick-row", text, melden({fieber}), {"aria-pressed":String(!!meldung && meldung.fieber === fieber)}))),
+      btn("tick-row", text, melden({fieber})))),
     P("sec klein", "Beim nächsten Training sind es in jedem Skill " + Math.round((1 - faktor) * 100) + "\u00a0% weniger Haltezeit. Nach Fieber geht es frühestens " + nach_fieber_tage + "\u00a0Tage nach dem letzten Fiebertag weiter."),
-    meldung ? btn("toggle glass", "Zurücknehmen", melden(null)) : null
+    meldung?.offen ? btn("toggle glass", "War ein Versehen", () => melden(davor())()) : null
   ], angabeZu);
 }
 const videoText = v => !v ? "Video prüfen" : !v.haken ? "Nicht gefilmt" : v.sauber_bis == null ? "Video: alles sauber" : "Video: sauber bis " + v.sauber_bis + "\u00a0s";
@@ -365,7 +379,7 @@ function daySheet(w,i){
     for (const x of file.saetze) nach.set(x.uebung, [...nach.get(x.uebung) || [], x]);
     body = [...warms.map(s => sec(s.name, list(s.uebungen))),
       ...[...nach].map(([name, r]) => sec(name, P("sec", sekundenText(r.sort((a,b) => RANG[a.art] - RANG[b.art] || a.nr - b.nr))),
-        datum < heute && plan.checklisten?.[name] && r.some(x => !x.schmerz) && (file.videos?.[name] || d.schritte.some(s => s.name === name && s.filmen))
+        datum < heute && plan.checklisten?.[name] && r.some(x => !x.schmerz) && (file.videos?.[name] || d.schritte.some(s => s.name === name && s.filmen) || fuerListe(datum, name))
           ? h("div", {class:"pillen"}, videoPille(datum, name, {back:"day" + i, disabled:tageZwischen(datum, heute) > 7 ? "" : null})) : null))];
   } else body = d.schritte.map(s => warmStep(s) ? sec(s.name, list(s.uebungen))
     : testStep(s) && (s.wechsel || s.nachtest) ? sec(titel(s, d.schritte), P("sec", holdLine(s)))
@@ -392,8 +406,126 @@ function streakSheet(){
   return sheet("Streak", [
     h("p", {class:"center num" + (k.eingefroren ? " sec" : "")}, String(k.zahl)), P("center", "Tage nach Plan"),
     ...(k.eingefroren ? [dots(k.geschafft), P("center", "Eingefroren. Noch " + left + (left === 1 ? " Tag" : " Tage") + " nach Plan, dann geht es bei " + (k.zahl + 3) + " weiter.")] : []),
-    P("sec", "Ruhetage und Fieberpausen zählen mit. Verpasst du ein Training, friert die Zahl ein. Nach drei Tagen nach Plan geht sie weiter, und die drei Tage zählen mit. Brichst du wegen Schmerzen ab, zählt der Tag trotzdem.")
+    P("sec", "Ruhetage und Krankheitstage zählen mit. Verpasst du ein Training, friert die Zahl ein. Nach drei Tagen nach Plan geht sie weiter, und die drei Tage zählen mit. Brichst du wegen Schmerzen ab, zählt der Tag trotzdem.")
   ], () => { ui.sheet = null; render(); });
+}
+
+/* Bestenliste */
+const SKILLS = Object.keys(PFADE);
+const istMitglied = () => BL.moeglich() && !!BL.mitglied();
+/* filmen lohnt sich auch für die Liste */
+const fuerListe = (datum, uebung) => istMitglied() && !!plan.checklisten?.[uebung] && BL.verbessert(trainings, datum, uebung);
+/* Neues von der Liste wartet wie beim Abgleich */
+function frischeListe(){
+  BL.auffrischen(trainings).then(({geaendert}) => {
+    if (!geaendert) return;
+    neuStand = true;
+    if (!training() && !sheetEl && !ui.setup) render();
+  });
+}
+/* Fenster auf Heute: der erste Skill von heute, in dem du einen Platz hast, an freien Tagen vom letzten Training */
+function rankCard(){
+  if (training() || !istMitglied()) return [];
+  const dran = DAY.frei ? trainings.filter(t => t.datum <= heute && t.saetze.some(x => x.skill)).at(-1)?.saetze : DAY.schritte;
+  for (const skill of SKILLS.filter(s => dran?.some(x => x.skill === s))) {
+    const liste = BL.rangliste(skill), i = liste.findIndex(e => e.ich);
+    if (i < 0) continue;
+    const ich = liste[i], ab = Math.max(0, Math.min(i - 1, liste.length - 3)), drei = liste.slice(ab, ab + 3);
+    const reihen = liste.length === 1 ? [P("sec", "Noch niemand sonst.")] : drei.map(e => h("span", {class:"line3" + (e.ich ? " me" : "")},
+      h("span", {class:"p"}, e.platz + "."), h("span", {class:"n"}, e.name), h("span", {class:"t"}, e.stufe + " " + e.sekunden + "\u00a0s")));
+    const vorlesen = "Bestenliste " + skill + ", dein Platz " + ich.platz + ". " + (liste.length === 1 ? "Noch niemand sonst."
+      : drei.map(e => "Platz " + e.platz + ": " + e.name + ", " + e.stufe + ", " + e.sekunden + " Sekunden.").join(" "));
+    const b = btn("rank glass", null, () => { ui.listeSkill = skill; openSheet("liste", "rank"); }, {"data-key":"rank", "aria-label":vorlesen});
+    b.append(h("span", {class:"mine"}, h("span", {class:"num" + (ich.platz > 9 ? " wide" : "")}, ich.platz + "."), h("span", {}, skill)), h("span", {class:"others"}, ...reihen));
+    return [b];
+  }
+  return [];
+}
+function listeSheet(){
+  let skill = ui.listeSkill ?? SKILLS[0], laedt = true, fehler = null, blatt = null, austritt = false;
+  const war = istMitglied();
+  const ol = h("ol", {class:"board"}), info = h("p", {class:"sec center", role:"status"}), fuss = h("div", {class:"fuss"});
+  const seg = h("div", {class:"seg", role:"group", "aria-label":"Skill"}, ...SKILLS.map(s => btn("", s, () => { skill = ui.listeSkill = s; zeigen(); })));
+  const zeigen = () => {
+    const liste = BL.rangliste(skill);
+    [...seg.children].forEach((b,i) => b.setAttribute("aria-pressed", String(SKILLS[i] === skill)));
+    ol.replaceChildren(...liste.map(e => h("li", {class:e.ich ? "me" : null}, h("span", {class:"p num"}, e.platz + "."), h("span", {class:"n"}, e.name), h("span", {class:"t"}, e.stufe + " " + e.sekunden + "\u00a0s"))));
+    /* steht die Liste da, stört ein abgelehntes Senden nicht */
+    info.textContent = fehler === "offline" ? "Keine Verbindung." : liste.length ? ""
+      : fehler === "bremse" ? "Zu viele Anfragen. Warte kurz." : fehler ? "Das hat nicht geklappt." : laedt ? "Lade …" : "Noch niemand.";
+    /* die Liste kommt erst nach dem Öffnen und muss dann rollen können */
+    const box = blatt?.firstChild; if (box) box.style.touchAction = box.scrollHeight > box.clientHeight ? "pan-y" : "none";
+  };
+  const fussZeile = () => {
+    if (istMitglied()) {
+      let sicher = false;
+      const b = btn("quietbtn", "Nicht mehr mitmachen", () => {
+        if (!sicher) { sicher = true; b.textContent = "Eintrag löschen?"; return; }
+        b.disabled = true; austritt = true;
+        BL.aussteigen().then(r => {
+          fuss.replaceChildren(h("p", {class:"sec center", role:"status"}, r === "ok" ? "Dein Eintrag ist gelöscht." : r === "offen" ? "Wird gelöscht, sobald du wieder online bist." : "Das hat nicht geklappt."));
+          zeigen();
+        });
+      });
+      return b;
+    }
+    return Object.keys(BL.eigeneWerte(trainings) ?? {}).length ? btn("main", "Mitmachen", () => { ui.sheet = "mitmachen"; render(); })
+      : P("sec center", "Mitmachen kannst du, sobald eine gefilmte Zeit alle drei Haken hat.");
+  };
+  fuss.append(fussZeile());
+  zeigen();
+  blatt = sheet("Bestenliste", [h("h3", {}, "Bestenliste"), seg, ol, info, fuss], () => { ui.sheet = null; render(); }, "tall");
+  BL.auffrischen(trainings, {holen:true}).then(r => { laedt = false; fehler = r.fehler; if (r.geaendert) neuStand = true;
+    if (war && !istMitglied() && !austritt) fuss.replaceChildren(fussZeile());
+    zeigen();
+  });
+  return blatt;
+}
+const ABSAGE = {code:"Der Code stimmt nicht.", name:"Der Spitzname geht nicht: 2 bis 16 Zeichen, mit einem Buchstaben.", vergeben:"Der Spitzname ist vergeben.",
+  voll:"Die Liste ist voll.", bremse:"Zu viele Versuche. Warte kurz.", offline:"Keine Verbindung.", speicher:"Das Handy kann den Eintrag nicht speichern.", fehler:"Das hat nicht geklappt."};
+function mitmachenSheet(){
+  const feld = (name, extra) => h("input", {class:"feld glass", autocomplete:"off", autocapitalize:"off", autocorrect:"off", spellcheck:"false", placeholder:name, "aria-label":name, ...extra});
+  const code = feld("Code"), nick = feld("Spitzname", {maxlength:"16"}), meldung = h("p", {class:"sec center", role:"status"});
+  let sendet = false;
+  const pruefe = () => { ok.disabled = sendet || !code.value.trim() || !nick.value.trim(); };
+  const ok = btn("main", "Eintragen", () => {
+    sendet = true; pruefe(); meldung.textContent = "";
+    BL.mitmachen({code:code.value, name:nick.value}, trainings).then(r => {
+      sendet = false; pruefe();
+      if (r !== "ok") { meldung.textContent = ABSAGE[r] ?? ABSAGE.fehler; return; }
+      neuStand = true;
+      if (!blatt.isConnected) return training() || sheetEl || ui.setup ? null : render();
+      const werte = BL.eigeneWerte(trainings) ?? {};
+      if (!werte[ui.listeSkill]) ui.listeSkill = SKILLS.find(s => werte[s]);
+      ui.sheet = "liste"; render();
+    });
+  }, {disabled:""});
+  for (const f of [code, nick]) f.addEventListener("input", pruefe);
+  const blatt = sheet("Mitmachen", [h("h3", {}, "Mitmachen"), P("sec", "Alle sehen dann deinen Spitznamen, deine Stufe und deine beste Zeit. Sonst nichts."), code, nick,
+    P("sec klein", "Nimm nicht deinen echten Namen. Unter 16 frag vorher deine Eltern."), P("sec klein", "Den Code hast du von dem, der dir Statik gezeigt hat."), meldung, ok],
+    () => { ui.sheet = null; render(); });
+  return blatt;
+}
+/* genau einmal, gemerkt sobald die Frage da steht */
+function frageSheet(){
+  BL.gefragtMerken();
+  return sheet("Bestenliste", [h("h3", {}, "Willst du in die Bestenliste?"), P("sec", "Alle sehen dann deinen Spitznamen, deine Stufe und deine beste Zeit. Sonst nichts."),
+    btn("main", "Mitmachen", () => { ui.sheet = "mitmachen"; render(); }), btn("quietbtn", "Nein danke", () => sheetEl.close())],
+    () => { ui.sheet = null; render(); });
+}
+const darfFragen = () => ui.page === "today" && !ui.sheet && !ui.setup && !training() && BL.moeglich() && !BL.mitglied() && !BL.gefragt()
+  && Object.keys(BL.eigeneWerte(trainings) ?? {}).length > 0 && !STEPS.some(s => s.filmen && !T?.videos?.[s.name] && eintraege(s).some(x => x && !x.vonTest && !x.schmerz));
+/* Neues nach einem Update: einmal, gemerkt beim Schließen */
+const NEU_KEY = "statik.neues", NEUSTE = NEUES.at(-1).nr;
+/* falls das Handy sich nichts merken kann: in dieser Sitzung trotzdem nur einmal */
+let neuesZu = false;
+const gesehen = () => { const n = Number(localStorage.getItem(NEU_KEY)); return Number.isInteger(n) && n > 0 ? n : 0; };
+const merkeNeues = () => { neuesZu = true; try { localStorage.setItem(NEU_KEY, NEUSTE); } catch {} };
+const darfNeues = () => ui.page === "today" && !ui.sheet && !ui.setup && !training() && !neuesZu && gesehen() < NEUSTE;
+function neuesSheet(){
+  const punkte = NEUES.filter(n => n.nr > gesehen()).reverse().flatMap(n => n.punkte);
+  return sheet("Neu in Statik", [h("h3", {}, "Neu in Statik"), ...punkte.map(([titel, satz]) => h("div", {}, h("h4", {}, titel), P("sec", satz))),
+    btn("main", "Weiter", () => sheetEl.close())], () => { merkeNeues(); angabeZu(); });
 }
 
 /* Speicherstand */
@@ -526,8 +658,8 @@ function ghKnoepfe(){
   return [ghStand?.fehler?.art === "token" ? btn("toggle glass", "GitHub neu verbinden", () => { ui.sheet = null; ghOeffnen(); }) : null, knopf, info];
 }
 /* Blatt von unten. Ohne onClose ist es nicht wegwischbar. */
-function sheet(label, kids, onClose){
-  const box = h("div", {class:"sheet glass", role:"dialog", "aria-modal":"true", "aria-label":label, tabindex:"-1"}, onClose ? h("div", {class:"grip", "aria-hidden":"true"}) : null, ...kids);
+function sheet(label, kids, onClose, klasse){
+  const box = h("div", {class:"sheet glass" + (klasse ? " " + klasse : ""), role:"dialog", "aria-modal":"true", "aria-label":label, tabindex:"-1"}, onClose ? h("div", {class:"grip", "aria-hidden":"true"}) : null, ...kids);
   const scrim = h("div", {class:"scrim"}, box);
   if (!onClose) return scrim;
   let y0 = null, dy = 0, drag = false, trail = [];
@@ -787,7 +919,7 @@ function timeline(day, steps){
       return;
     }
     const text = [h("strong", {}, ...mitHilfe(titel(s, steps), !isWarm && !training() ? hilfe(figName(s), steps === STEPS ? i : null) : null)), h("div", {class:"num"}, off ? "entfällt" : eigen ? resultsText(s,i) : isWarm ? s.uebungen.length + " Übungen" : holdLine(s))];
-    if (eigen && !active && s.filmen && eintraege(s).some(x => x && !x.vonTest && !x.schmerz)) text.push(h("div", {class:"pillen"}, videoPille(heute, s.name)));
+    if (eigen && !active && (s.filmen || fuerListe(heute, s.name) || istMitglied() && T?.videos?.[s.name]) && eintraege(s).some(x => x && !x.vonTest && !x.schmerz)) text.push(h("div", {class:"pillen"}, videoPille(heute, s.name)));
     const content = active ? (isWarm ? warmTile(s,i) : tile(s,i))
       : !isWarm ? h("div", {class:"exline"}, h("div", {}, ...text), figbox(figName(s)))
       : again ? btn("warmrow", null, () => openSheet("warm:" + i, "warm" + i), {"data-key":"warm" + i})
@@ -829,13 +961,19 @@ function ausblickZeilen(){
 }
 function todayView(){
   const weh = () => btn("streak glass", "Schmerzen", () => openSheet("weh", "weh"), {"data-key":"weh"});
-  const title = text => h("div", {class:"title"}, h("h2", {}, text), training() ? weh() : streakChip());
+  const krank = istKrank(trainings, heute);
+  /* wer heute schon trainiert hat, war nicht krank */
+  const melden = training() || !krank && (T?.saetze.length || T?.ende) ? null
+    : krank ? btn("pille glass gesund", "Bin gesund", () => openSheet("gesund", "krank"), {"data-key":"krank"})
+    : btn("pille glass", "Bin krank", krankMelden, {"data-key":"krank"});
+  const title = text => h("div", {class:"title"}, h("h2", {}, text), melden, training() ? weh() : streakChip());
   if (DAY.frei) {
+    if (DAY.krank) return [title("Heute Pause"), P("sec", "Tipp auf „Bin gesund“, sobald es dir wieder gut geht."), ...offeneAngaben(), ...rankCard()];
     if (heute >= plan.start) return [...(DAY.krankBis
       ? [title("Heute Pause"), P("sec", "Nach Fieber geht es frühestens am " + langText(DAY.krankBis) + " weiter."), P("sec", nextText())]
-      : [title("Heute " + (trainingsName(heute) || "frei")), P("sec", nextText())]), ...offeneAngaben()];
+      : [title("Heute " + (trainingsName(heute) || "frei")), P("sec", nextText())]), ...offeneAngaben(), ...rankCard()];
     const first = naechsterTag(plan.start);
-    return [title("Heute frei"), P("sec", "Los geht es am " + langText(first?.datum ?? plan.start) + "."), ...(first ? [timeline(first, first.schritte)] : [])];
+    return [title("Heute frei"), P("sec", "Los geht es am " + langText(first?.datum ?? plan.start) + "."), ...(first ? [timeline(first, first.schritte)] : []), ...rankCard()];
   }
   const out = [title(S.aborted != null ? "Training abgebrochen" : S.finished && done() ? "Fertig für heute." : S.finished ? "Training beendet" : done() ? "Fertig für heute." : S.started ? "Training" : DAY.minuten == null || nurTest(DAY) ? "Heute Starttest" : "Heute, " + DAY.minuten + " Minuten")];
   if (training() && verloren.size) out.push(P("sec", standText()));
@@ -852,20 +990,17 @@ function todayView(){
   }
   out.push(...ausblickZeilen());
   if (!training()) out.push(...offeneAngaben());
-  out.push(timeline(DAY, STEPS));
+  out.push(timeline(DAY, STEPS), ...rankCard());
   return out;
 }
 const canStart = () => ui.page === "today" && !S.started && !DAY.frei && zaehlt(STEPS);
 function home(){
   const root = h("div", {style:"position:absolute;inset:0"});
   const sc = h("div", {class:"screen " + ui.page + (training() ? " training" : "")});
-  if (ui.page === "paths") sc.append(h("div", {class:"title"}, h("h2", {}, "Pfade")), ...pathsView());
+  if (ui.page === "paths") sc.append(h("div", {class:"title"}, h("h2", {}, "Pfade"), BL.moeglich() ? btn("pille glass", "Bestenliste", () => { ui.listeSkill = ui.pick?.[0]; openSheet("liste", "liste"); }, {"data-key":"liste"}) : null), ...pathsView());
   else if (ui.page === "plan") sc.append(...planView());
   else sc.append(...todayView());
-  /* wer heute schon trainiert hat, war nicht krank */
-  const krank = ui.page === "today" && !T?.saetze.length && !T?.ende
-    ? btn("pille glass", T?.krank ? "Krank eingetragen" : "War krank", () => openSheet("krank", "krank"), {"data-key":"krank"}) : null;
-  if (!training()) sc.append(h("div", {class:"meta stand"}, krank, btn("", standText(), () => openSheet("daten", "daten"), {"data-key":"daten", "data-stand":""})));
+  if (!training()) sc.append(h("div", {class:"meta stand"}, btn("", standText(), () => openSheet("daten", "daten"), {"data-key":"daten", "data-stand":""})));
   root.append(sc, ...(training() ? [endButton()] : []));
   return root;
 }
@@ -920,7 +1055,7 @@ function vorschauText(vorher){
 function weekRow(w,i){
   const datum = isoOf(w,i), d = tagAm(datum), isToday = datum === heute, past = datum < heute;
   const tag = h("span", {class:"tag"}, DAYS[wochentag(datum)] + " " + dateOf(w,i).getUTCDate() + ".", isToday ? h("small", {}, "Heute") : null);
-  if (d.frei) return h("div", {class:"day free"}, tag, h("span", {}, d.krankBis ? "Krank" : trainingsName(datum) || "Frei"));
+  if (d.frei) return h("div", {class:"day free"}, tag, h("span", {}, d.krankBis || d.krank ? "Krank" : trainingsName(datum) || "Frei"));
   const holds = d.schritte.filter(s => s.art === "halten"), tests = d.schritte.filter(testStep);
   const nurTests = tests.length && !holds.length;
   const short = holds.map(s => tests.some(t => t.stufe === s.stufe) ? testName(s) : s.ziel_von != null && !s.leichter ? s.saetze + " × " + s.stufe : s.name).join(", ");
@@ -1212,7 +1347,7 @@ function syncSheet(){
   if (key === sheetKey) return false;
   sheetEl?.remove(); sheetKey = key;
   const [kind, a, b] = (key || "").split(":");
-  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "krank" ? krankSheet() : kind === "klimmzuege" ? klimmzugSheet() : kind === "video" ? videoSheet(a, key.split(":").slice(2).join(":")) : kind === "umzug" ? E.verschieben(+a) : kind === "uebernehmen" ? uebernehmenSheet() : kind === "stand" ? standSheet() : kind === "leer" ? leerSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
+  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "gesund" ? gesundSheet() : kind === "liste" ? listeSheet() : kind === "mitmachen" ? mitmachenSheet() : kind === "frage" ? frageSheet() : kind === "neu" ? neuesSheet() : kind === "klimmzuege" ? klimmzugSheet() : kind === "video" ? videoSheet(a, key.split(":").slice(2).join(":")) : kind === "umzug" ? E.verschieben(+a) : kind === "uebernehmen" ? uebernehmenSheet() : kind === "stand" ? standSheet() : kind === "leer" ? leerSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
   if (sheetEl) {
     app.append(sheetEl);
     const box = sheetEl.firstChild;
@@ -1349,7 +1484,7 @@ function ghScreen(){
     const los = btn("main", "Bei GitHub anmelden", () => { los.disabled = true; ghAnmelden(); });
     kids = [P("sec", "Deine Trainings liegen dann zusätzlich in einem privaten Repo in deinem GitHub-Konto. Mit einem neuen Handy holst du sie dir zurück."),
       los, link("quietbtn link", "Noch kein Konto? Hier anlegen", "https://github.com/signup"), status(gh.meldung),
-      P("faint center", "Die Anmeldung läuft über einen kleinen Server von Statik. Er speichert nichts.")];
+      P("faint center", "Die Anmeldung läuft über einen kleinen Server von Statik. Er speichert davon nichts.")];
   } else if (gh.schritt === 2) {
     kids = gh.ende ? [status(gh.ende), btn("main", "Neuen Code holen", () => { anmeldungAbbrechen(); ghAnmelden(); })]
       : [h("p", {class:"code"}, gh.code), P("sec center", "Gib diesen Code auf GitHub ein und komm danach hierher zurück."),
@@ -1428,6 +1563,8 @@ function render(){
 /* Zustand für heute aus Plan und Trainings */
 function laden(){
   stop(); heute = ortsdatum();
+  /* wer ganz neu anfängt, kennt nichts Altes */
+  if (!plan && localStorage.getItem(NEU_KEY) === null) merkeNeues();
   if (!plan) { ui.setup = hatSchluessel() ? true : "einrichten"; STEPS = []; S = fresh(); return render(); }
   DAY = tagAm(heute); STEPS = DAY.schritte || []; T = trainingAm(heute) ?? null; S = fresh();
   if (T?.ende && !DAY.frei) {
@@ -1436,6 +1573,8 @@ function laden(){
     S.step = T.ende === "vorzeitig" ? ersterOffen() : STEPS.length;
   }
   ui.week = clampWeek(ui.week);
+  if (darfNeues()) ui.sheet = "neu";
+  else if (darfFragen()) ui.sheet = "frage";
   render();
 }
 /* Schließen mitten im Training: höchstens 4 Stunden lang geht es im Trainingsfenster weiter */
@@ -1479,6 +1618,7 @@ async function abgleichen(){
     if (vorher !== JSON.stringify([plan, trainings])) neuStand = true;
     if (!hatte && plan) { ui.week = clampWeek(weekNow()); if (ui.setup !== "github") ui.setup = false; }
     if (neuStand && plan && !training() && !sheetEl && !ui.setup) render(); else if (offen.length && !verloren.size) zeichneStand(); else zeigeStand();
+    if (plan) frischeListe();
   } catch {} finally { laeuft = false; }
 }
 addEventListener("online", abgleichen);

@@ -7,14 +7,16 @@
 | Schwarz | `#000000` | Grund |
 | Weiß | `#FFFFFF` | Text, Figuren, steigende Fläche |
 | Grau | `#A1A1A8`, `#5A5A60` | Nebentext, letztes Mal |
-| Krangelb | `#FFC21A` | nur Sekunden über dem letzten Mal, Startknöpfe, App-Symbol |
+| Krangelb | `#FFC21A` | nur Sekunden über dem letzten Mal, Startknöpfe, „Bin gesund“, App-Symbol |
 | Rot | `#FF453A` | nur Schmerzen |
 
 Wer sich nicht überbietet, bekommt einen weißen Balken. In der unteren Leiste gibt es weder Gelb noch Rot.
 
 ## Bildschirme
 
-- **Heute:** Zeitachse des Tages mit Figuren auf einer eigenen Glaskarte. Gestartet wird mit dem runden Play-Knopf auf der Karte, oben neben „Aufwärmen“. „War krank“ steht klein ganz unten. Nach Fieber zeigt die Seite nur, ab wann es weitergeht.
+- **Heute:** Zeitachse des Tages mit Figuren auf einer eigenen Glaskarte. Gestartet wird mit dem runden Play-Knopf auf der Karte, oben neben „Aufwärmen“. „Bin krank“ steht oben neben der Streak und heißt danach „Bin gesund“. Nach Fieber zeigt die Seite nur, ab wann es weitergeht.
+- **Bestenliste:** Wer mitmacht, sieht unter der Zeitachse sein Fenster mit Platz und zwei Nachbarn. Die ganze Liste öffnet sich als hohes Blatt, auch über Pfade. Gefragt wird genau einmal. Weder Gelb noch Rot.
+- **Neu in Statik:** nach einem Update einmal auf Heute ein Blatt mit den neuen Funktionen, nie im Training und nie über einem anderen Blatt.
 - **Plan:** die Woche auf einen Blick, Tippen öffnet den Tag als Blatt von unten.
 - **Pfade:** gestapelte Bausteine je Skill, die Figur erscheint erst beim Antippen. Von einer geschafften Stufe aus geht es von Hand zurück, bestätigt durch einen zweiten Tipp.
 - **Video prüfen:** kleiner Knopf bei der Übung, sobald sie fertig ist. Drei Haken, fehlt einer, die saubere Zeit dazu. Das Video selbst bleibt auf dem Handy.

@@ -271,13 +271,19 @@ function krankBis(plan, trainings, datum) {
   return bis > datum ? bis : null;
 }
 
+// „Bin krank“ gilt, bis „Bin gesund“ es ablöst: es zählt die letzte Meldung bis zu diesem Tag.
+export const istKrank = (trainings, datum) => trainings.filter(t => t.krank && t.datum <= datum)
+  .sort((a, b) => a.datum.localeCompare(b.datum)).at(-1)?.krank.offen === true;
+
 function planTag(plan, trainings, datum, heute) {
   const basis = (plan.frueher?.find(f => datum < f.bis)?.tage ?? plan.tage)[wochentag(datum)];
   // shortcut: die Bedingung für die Vorschau-Tage wird noch nicht geprüft, vor ihrem ersten Tag bauen.
   const vorschau = !!plan.vorschau && heute < plan.vorschau.ab && datum >= plan.vorschau.ab;
   const tag = (vorschau && plan.vorschau.tage.find(t => t.tag === basis.tag)) || basis;
-  const krank = krankBis(plan, trainings, datum);
-  return { tag, vorschau, frei: datum < plan.start || datum < plan.beginn || !!tag.ruhetag || !!krank, krankBis: krank };
+  const bis = krankBis(plan, trainings, datum);
+  // Was an einem kranken Tag schon trainiert wurde, bleibt stehen.
+  const krank = datum <= heute && istKrank(trainings, datum) && !trainings.some(t => t.datum === datum && t.saetze.length);
+  return { tag, vorschau, frei: datum < plan.start || datum < plan.beginn || !!tag.ruhetag || !!bis || krank, krankBis: bis, krank };
 }
 
 function ersterTag(plan, trainings, skill, heute) {
@@ -398,8 +404,8 @@ export function ausblick(stand) {
 }
 
 export function tagesplan(plan, trainings, datum, heute) {
-  const { tag, vorschau, frei, krankBis } = planTag(plan, trainings, datum, heute);
-  if (frei) return krankBis ? { datum, frei: true, krankBis } : { datum, frei: true };
+  const { tag, vorschau, frei, krankBis, krank } = planTag(plan, trainings, datum, heute);
+  if (frei) return { datum, frei: true, ...(krankBis && { krankBis }), ...(krank && { krank }) };
   // Eine Datei nur mit Meldung oder Antworten ist noch kein Training.
   const datei = trainings.find(t => t.datum === datum && (t.saetze.length || t.ende));
   const halten = haltenSchritte(tag).map(s => {

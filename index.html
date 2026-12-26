@@ -50,7 +50,7 @@ svg.fig{display:block;width:100%;height:100%;overflow:visible}
 .sheet{width:100%;max-height:calc(100% - env(safe-area-inset-top) - 16px);overflow-y:auto;border-radius:32px 32px 0 0;background:rgba(36,36,38,.92);padding:20px 20px max(20px, env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;animation:up .4s cubic-bezier(.32,.72,0,1);transition:transform .4s cubic-bezier(.32,.72,0,1)}
 .sheet:focus{outline:none}
 .sheet>*{flex:none}
-.grip{position:sticky;top:-20px;z-index:1;height:29px;margin:-20px 0 -20px;touch-action:none;background:rgb(36,36,38);border-radius:8px}
+.grip{position:sticky;top:-20px;z-index:1;height:23px;margin:-20px 0 -14px;touch-action:none;background:rgb(36,36,38);border-radius:8px}
 .grip:before{content:"";display:block;width:36px;height:5px;border-radius:3px;background:var(--faint);margin:8px auto 0}
 .sheet .big{display:flex;align-items:center;justify-content:space-between}
 .sheet .big .num{font-size:88px;line-height:1}
@@ -242,6 +242,29 @@ button.pille{white-space:nowrap}
 .feld{width:100%;min-height:56px;border-radius:999px;padding:0 20px;font:inherit;color:#fff;border:0}
 .screen.setup{gap:14px;justify-content:center}
 .meta.stand{margin-top:auto;padding-top:8px}
+button.pille.gesund{color:var(--accent)}
+.title .pille{flex:none}
+.rank{display:flex;flex:none;align-items:center;gap:10px;width:100%;margin-top:14px;border-radius:28px;padding:16px 12px;text-align:left}
+.rank .mine{flex:none;min-width:80px;text-align:center}
+.rank .mine .num{display:block;font-size:76px;line-height:1}
+.rank .mine .num.wide{font-size:58px;line-height:76px}
+.rank .mine span:last-child{display:block;font-size:13px;color:var(--sec);white-space:nowrap}
+.rank .others{flex:1;min-width:0;display:flex;flex-direction:column}
+.line3{display:flex;gap:6px;align-items:baseline;min-height:30px;line-height:30px;font-size:14px;color:var(--sec);white-space:nowrap}
+.line3 .p{width:22px;flex:none;font-variant-numeric:tabular-nums}
+.line3 .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.line3 .t{flex:none;font-size:13px;font-variant-numeric:tabular-nums}
+.line3.me,.board li.me{color:#fff;font-weight:600}
+.sheet.tall{height:calc(100% - env(safe-area-inset-top) - 32px)}
+.sheet .seg button{min-height:44px;font-size:14px}
+.sheet .fuss{margin-top:auto}
+.board{list-style:none}
+.board li{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:16px;color:var(--sec)}
+.board li.me{background:rgba(255,255,255,.14)}
+.board .p{width:28px;flex:none}
+.board .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board .t{flex:none;font-size:15px}
+@media (max-height:700px){.rank{margin-top:10px;padding:12px}}
 /* einrichtung */
 h1{font-size:40px;line-height:1.1}
 .main:disabled{background:var(--glass);color:var(--faint);cursor:default}
