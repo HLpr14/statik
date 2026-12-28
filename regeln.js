@@ -42,6 +42,7 @@ export function skillStand(plan, trainings, skill, vor) {
   stelle(aktuell, null);
   let leichter = false, schmerzfrei = 0, schmerzFolge = 0;
   let pausiertBis = null, zuletzt = null, vorher = null;
+  let erreicht = false;
   let nachPause = null, gesperrt = false;
   let zuege = plan.kraft?.klimmzuege ?? 0, aufgestiegen = null;
   let einstieg = !!plan.pfade[skill].einstieg;
@@ -89,6 +90,7 @@ export function skillStand(plan, trainings, skill, vor) {
       if (zurueck < 0 || zurueck >= nr) return;
       stelle(zurueck, stufen[zurueck].aufstieg.sekunden);
       aufgestiegen = null;
+      erreicht = false;
       if (!zuletzt?.schmerz) zuletzt = null;
     };
     if (t.datum < vor) {
@@ -190,6 +192,7 @@ export function skillStand(plan, trainings, skill, vor) {
     // Verlangt die Stufe weniger Sätze als der Tagesplan (freier Handstand: einen), reichen die.
     const grenzeErreicht = !schmerz && !warLeichter && !formFehler
       && gemacht.filter(s => s.sauber && s.sekunden >= grenze).length >= Math.min(noetig, stufe.aufstieg.saetze);
+    if (grenzeErreicht && nr === stufen.length - 1) erreicht = true;
     if (schmerz) bereit = nachtest = false;
     if (testTag && !schmerz) {
       // Ergebnis folgt unten.
@@ -261,7 +264,7 @@ export function skillStand(plan, trainings, skill, vor) {
     ...(amAnfang(vor) && { saetze: Math.min(soll, stufe.anfang.saetze) }),
     wartet: bereit && !wechsel ? { stufe: naechste.name, klimmzuege: naechste.klimmzuege } : null,
     pausiertBis: gesperrt ? "9999-12-31" : pausiertBis && vor < pausiertBis ? pausiertBis : null,
-    gesperrt, zuletzt,
+    gesperrt, zuletzt, geschafft: erreicht,
   };
 }
 
@@ -398,6 +401,7 @@ export function ausblick(stand) {
   if (stand.pausiertBis) return null;
   if (stand.nachtest) return `Nächstes Mal wieder ${stand.stufe} testen.`;
   if (stand.leichter) return null;
+  if (stand.geschafft) return "Ziel erreicht. Unter Pfade kannst du einen neuen Skill wählen.";
   if (stand.wechsel) return `Nächstes Mal zuerst der Test für ${stand.wechselStufe}.`;
   if (stand.aufgestiegen) return `Nächstes Mal ${stand.stufe}.`;
   if (stand.wartet) return klimmzugText(stand.wartet);
@@ -499,7 +503,8 @@ export function offeneVideos(plan, trainings, heute) {
 export function klimmzugFrage(plan, trainings, heute) {
   const frage = plan.regeln.klimmzug_frage;
   if (!frage || WOCHENTAGE[wochentag(heute)].slice(0, 2) !== frage.tag) return null;
-  const skill = Object.keys(plan.pfade).find(k => plan.pfade[k].stufen.some(s => s.klimmzuege));
+  const geuebt = plan.tage.flatMap(haltenSchritte).map(s => s.skill);
+  const skill = Object.keys(plan.pfade).find(k => geuebt.includes(k) && plan.pfade[k].stufen.some(s => s.klimmzuege));
   if (!skill) return null;
   const { stufen } = plan.pfade[skill];
   const i = stufen.findIndex(s => s.klimmzuege);

@@ -11,7 +11,8 @@ const SPLITS = {
   own: { 5: "Samstag", 6: "Sonntag" },
   none: { 0: "", 2: "", 4: "" },
 };
-const KOMBIS = [["Front Lever"], ["Planche"], ["Handstand"], ["Front Lever", "Planche"], ["Front Lever", "Handstand"], ["Planche", "Handstand"], ["Front Lever", "Planche", "Handstand"]];
+const KOMBIS = [["Front Lever"], ["Planche"], ["Handstand"], ["Front Lever", "Planche"], ["Front Lever", "Handstand"], ["Planche", "Handstand"], ["Front Lever", "Planche", "Handstand"],
+  ["L-Sit"], ["Ellenbogenhebel"], ["Back Lever"], ["Human Flag"], ["Back Lever", "Human Flag", "L-Sit"], ["Front Lever", "Back Lever", "Ellenbogenhebel"]];
 
 const belegen = (skills, tage) => verteile(skills, Object.entries(tage).map(([tag, name]) => ({ tag: +tag, name }))).plan;
 const einrichtung = (skills, split, klimmzuege = null) => pruefeEinrichtung({
@@ -101,7 +102,8 @@ test("alle Kombinationen und Splits: 26 zufällige Wochen ohne Ausnahme", () => 
 });
 
 test("gute Werte: jede Stufe wird nacheinander bis ganz oben erreicht", () => {
-  for (const [skills, split] of [[["Front Lever"], "ul"], [["Planche"], "ppl"], [["Handstand"], "gk"], [["Front Lever", "Planche", "Handstand"], "none"]]) {
+  for (const [skills, split] of [[["Front Lever"], "ul"], [["Planche"], "ppl"], [["Handstand"], "gk"], [["Front Lever", "Planche", "Handstand"], "none"],
+    [["L-Sit"], "ul"], [["Ellenbogenhebel"], "ul"], [["Back Lever"], "ppl"], [["Human Flag"], "gk"]]) {
     const plan = bauePlan(einrichtung(skills, split, 10)), trainings = [], stufen = {};
     const erreicht = Object.fromEntries(skills.map(s => [s, new Set()]));
     const oben = () => skills.every(s => stufen[s] === plan.pfade[s].stufen.length);
@@ -112,12 +114,13 @@ test("gute Werte: jede Stufe wird nacheinander bis ganz oben erreicht", () => {
       verfolge(plan, trainings, d, stufen);
       for (const s of skills) if (stufen[s]) erreicht[s].add(stufen[s]);
     }
-    for (const s of skills) assert.deepEqual([...erreicht[s]], plan.pfade[s].stufen.map((_, i) => i + 1), s);
+    // Beim Ellenbogenhebel reichen die 7 s des Einstiegs schon für Stufe 2.
+    for (const s of skills) assert.deepEqual([...erreicht[s]], plan.pfade[s].stufen.map((_, i) => i + 1).slice(s === "Ellenbogenhebel"), s);
   }
 });
 
 test("schlechte Werte: in die Kraftform und mit dem neuen Test wieder heraus", () => {
-  for (const skill of ["Front Lever", "Planche", "Handstand"]) {
+  for (const skill of ["Front Lever", "Planche", "Handstand", "L-Sit", "Ellenbogenhebel", "Back Lever", "Human Flag"]) {
     const plan = bauePlan(einrichtung([skill], "ul")), trainings = [];
     let tag = 0, sek = 3;
     const werte = { ...GUT, testSek: () => sek };

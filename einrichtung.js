@@ -1,8 +1,9 @@
 // Einrichtung in 8 Schritten und „Plan ändern“. Die DOM-Bausteine kommen aus app.js.
-import { verteile } from "./freunde.js";
+import { verteile, voll } from "./freunde.js";
+import { PFADE } from "./inhalt.js";
 
 const ENTWURF = "statik.entwurf";
-const SKILLS = ["Front Lever", "Planche", "Handstand"];
+const SKILLS = Object.keys(PFADE);
 const DAYS = ["Mo","Di","Mi","Do","Fr","Sa","So"], LONG = ["Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag","Sonntag"];
 const SPLITS = {
   ul:{name:"Upper / Lower", line:"Meist 4 Tage", order:["Upper","Lower"], days:{0:"Upper",1:"Lower",3:"Upper",4:"Lower"}},
@@ -11,7 +12,6 @@ const SPLITS = {
   own:{name:"Eigener Plan", line:"Du benennst die Tage selbst", order:["Training"], days:{0:"Training",2:"Training",4:"Training"}},
   none:{name:"Kein anderes Training", line:"Nur Skills", order:[""], days:{0:"",2:"",4:""}}
 };
-const INFO = {"Front Lever":["tuckLever","Braucht eine Klimmzugstange"], "Planche":["lean","Braucht Parallettes"], "Handstand":["frogstand","Braucht nur Boden, später eine freie Wand"]};
 const STAND = [["klimmzuege","Klimmzüge"], ["liegestuetze","Liegestütze"], ["dips","Dips"]];
 const und = a => new Intl.ListFormat("de").format(a);
 const mehrzahl = (n, one, many) => n + " " + (n === 1 ? one : many);
@@ -38,7 +38,7 @@ export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, bl
   /* was aus dem Speicher kommt, muss passen, sonst stürzt jeder Start ab */
   const istTag = k => /^[0-6]$/.test(k);
   const passt = d => Number.isInteger(d.step) && d.step >= 1 && d.step <= 8
-    && Array.isArray(d.skills) && d.skills.every(s => SKILLS.includes(s))
+    && Array.isArray(d.skills) && d.skills.every((s,i) => SKILLS.includes(s) && !voll(d.skills.slice(0, i), s))
     && (d.split === null ? d.step < 6 : Object.hasOwn(SPLITS, d.split))
     && d.days && typeof d.days === "object" && Object.entries(d.days).every(([k, v]) => istTag(k) && typeof v === "string")
     && d.reps && STAND.every(([k]) => d.reps[k] === null || Number.isInteger(d.reps[k]))
@@ -59,25 +59,29 @@ export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, bl
   const skillsAn = d => SKILLS.filter(s => belegung()[s]?.includes(d));
   const danach = d => E.split !== "none" && E.days[d] != null ? E.days[d] || "Training" : "";
 
+  /* die beiden schweren Skills mit Tagen, falls es zwei sind */
+  const zweiSchwere = p => { const s = SKILLS.filter(x => PFADE[x].schwer && p[x]); return s.length === 2 ? s : null; };
   function grund(){
-    const p = belegung(), fl = p["Front Lever"];
+    const p = belegung(), fl = p["Front Lever"], zwei = zweiSchwere(p);
     if (fl?.length && fl.every(d => E.days[d] === "Lower" || E.days[d] === "Beine")) return "Front Lever liegt auf deinen Beintagen, weil deine Arme dann frisch sind.";
-    if (fl && p.Planche && !fl.some(d => p.Planche.includes(d))) return "Front Lever und Planche liegen an getrennten Tagen, damit Ellenbogen und Schultern sich erholen.";
+    if (zwei && !p[zwei[0]].some(d => p[zwei[1]].includes(d))) return und(zwei) + " liegen an getrennten Tagen, damit Ellenbogen und Schultern sich erholen.";
     if (Object.values(p).every(d => d.length > 1)) return "Zwischen zwei Terminen mit demselben Skill liegt mindestens ein Tag Pause.";
     return "";
   }
   function warnungen(){
     const p = belegung(), out = E.moved ? [] : [...vorschlag().hints];
     if (E.moved) for (const s of E.skills) if (p[s]?.some(d => p[s].includes((d + 1) % 7))) out.push(s + " liegt an zwei Tagen hintereinander. Sehnen und Gelenke brauchen einen Tag Pause.");
-    if (p["Front Lever"]?.some(d => p.Planche?.includes(d))) out.push("Front Lever und Planche liegen am selben Tag. Das belastet Ellenbogen und Schultern stark.");
+    const zwei = zweiSchwere(p);
+    if (zwei && p[zwei[0]].some(d => p[zwei[1]].includes(d))) out.push(und(zwei) + " liegen am selben Tag. Das belastet Ellenbogen und Schultern stark.");
     return out;
   }
   function empfehlungSkills(){
-    const fl = E.skills.includes("Front Lever"), pl = E.skills.includes("Planche"), hs = E.skills.includes("Handstand");
+    const schwer = E.skills.filter(s => PFADE[s].schwer).length;
     if (!E.skills.length) return "Empfohlen für den Anfang: Front Lever oder Planche, dazu Handstand.";
-    if (fl && pl) return "Geht, ist aber viel. Beide belasten Ellenbogen und Schultern stark. Leichter ist es, mit einem anzufangen und den anderen nach 4 Wochen ohne Schmerzen dazuzunehmen.";
-    if ((fl || pl) && hs) return "Gute Kombination. Der Handstand übt vor allem Balance und lässt den Armen genug Erholung.";
-    return "Guter Anfang. Ein zweiter Skill geht später jederzeit.";
+    const rat = schwer === 2 ? "Geht, ist aber viel. Beide belasten Ellenbogen und Schultern stark. Leichter ist es, mit einem anzufangen und den anderen nach 4 Wochen ohne Schmerzen dazuzunehmen."
+      : schwer && E.skills.includes("Handstand") ? "Gute Kombination. Der Handstand übt vor allem Balance und lässt den Armen genug Erholung."
+      : "Guter Anfang. Ein zweiter Skill geht später jederzeit.";
+    return [rat, E.skills.includes("Back Lever") && "Fang erst an, wenn Schultern und Ellenbogen schmerzfrei sind.", E.skills.includes("Human Flag") && "Nur an einer fest verankerten Stange."].filter(Boolean).join(" ");
   }
   function empfehlungStand(){
     const {klimmzuege:pull, liegestuetze:push} = E.reps, out = [];
@@ -132,7 +136,7 @@ export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, bl
 
   function ansicht(){
     E ??= entwurf();
-    const n = E.step, weg = E.aendern ? [3,5,6,7] : [1,2,3,4,5,6,7,8], pos = weg.indexOf(n);
+    const n = E.step, weg = E.aendern ? [5,6,7] : [1,2,3,4,5,6,7,8], pos = weg.indexOf(n);
     const go = i => {
       dir = i > pos ? "next" : "prev"; E.step = weg[i];
       const body = document.querySelector(".ebody"); if (body) body.scrollTop = 0;
@@ -151,14 +155,18 @@ export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, bl
       body = [h("h2", {}, "Auf eigene Verantwortung"), P("", "Du trainierst auf eigene Verantwortung. Statik gibt Empfehlungen und ersetzt keinen Trainer und keinen Arzt."), P("", "Hör auf, wenn etwas wehtut. Für Verletzungen übernehme ich keine Haftung.")];
       main = "Verstanden";
     } else if (n === 3) {
-      body = [h("h2", {}, "Was willst du lernen?"), ...SKILLS.map(s => {
+      const karte = s => {
+        const an = E.skills.includes(s), zu = !an && voll(E.skills, s);
         const b = btn("pick glass", null, () => {
-          E.skills = E.skills.includes(s) ? E.skills.filter(x => x !== s) : SKILLS.filter(x => x === s || E.skills.includes(x));
+          if (zu) return;
+          E.skills = an ? E.skills.filter(x => x !== s) : SKILLS.filter(x => x === s || E.skills.includes(x));
           E.moved = null; neu("skill" + s);
-        }, {"aria-pressed":String(E.skills.includes(s)), "data-key":"skill" + s});
-        b.append(h("span", {}, h("strong", {}, s), h("small", {}, INFO[s][1])), figbox(INFO[s][0]));
+        }, {"aria-pressed":String(an), "aria-disabled":zu ? "true" : null, "data-key":"skill" + s});
+        b.append(h("span", {}, h("strong", {}, s), h("small", {}, PFADE[s].braucht)), figbox(PFADE[s].stufen[0].figur));
         return b;
-      }), P("sec", empfehlungSkills())];
+      };
+      body = [h("h2", {}, "Was willst du lernen?"), h("h3", {}, "Schwer, höchstens 2"), ...SKILLS.filter(s => PFADE[s].schwer).map(karte),
+        h("h3", {}, "Leicht, höchstens 1"), ...SKILLS.filter(s => !PFADE[s].schwer).map(karte), P("sec", empfehlungSkills())];
       disabled = !E.skills.length;
     } else if (n === 4) {
       const tipp = P("sec", empfehlungStand());
@@ -206,7 +214,7 @@ export function einrichtungsAblauf({h, btn, P, sheet, figure, figbox, render, bl
 
   return {
     ansicht, verschieben,
-    aendern(e){ E = {aendern:true, step:3, skills:[...e.skills], reps:{...e.stand}, split:e.split, days:{...e.tage}, moved:structuredClone(e.belegung)}; },
+    aendern(e){ E = {aendern:true, step:5, skills:[...e.skills], reps:{...e.stand}, split:e.split, days:{...e.tage}, moved:structuredClone(e.belegung)}; },
     vergessen(){ E = null; try { localStorage.removeItem(ENTWURF); } catch {} }
   };
 }

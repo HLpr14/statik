@@ -1,4 +1,5 @@
 import { bauePlan, pruefeEinrichtung } from "./freunde.js";
+import { PFADE } from "./inhalt.js";
 
 const REPO = "https://api.github.com/repos/HLpr14/statik-daten";
 const TOKEN = "statik.token";
@@ -13,7 +14,7 @@ export const HOECHSTENS = 12e6;
 const HOECHSTENS_TRAININGS = 4000;
 const HOECHSTENS_SAETZE = 5000;
 const AB = "2026-01-01";
-const SKILLS = ["Front Lever", "Planche", "Handstand"];
+const SKILLS = Object.keys(PFADE);
 const API = "https://api.github.com";
 const GITHUB = "statik.github";
 
@@ -436,6 +437,9 @@ function zusammenfuehren(alt, neu) {
   const alles = { ...rest, ...sieger, saetze: [...saetze.values()] };
   // Zwei Geräte können verschiedene Übungen beantworten.
   if (rest.videos && sieger.videos) alles.videos = { ...rest.videos, ...sieger.videos };
+  // Je Startdatum zählt eine Auswahl, die für heute darf die für morgen nicht verdrängen.
+  if (Array.isArray(rest.auswahl) && Array.isArray(sieger.auswahl))
+    alles.auswahl = [...rest.auswahl.filter(a => !sieger.auswahl.some(b => b?.ab === a?.ab)), ...sieger.auswahl];
   if (alt.ende === "schmerz" || neu.ende === "schmerz") alles.ende = "schmerz";
   return alles;
 }

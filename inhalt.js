@@ -1,6 +1,8 @@
 // Allgemeine Inhalte für den gebauten Plan. Nichts Persönliches.
 export const PFADE = {
   "Front Lever": {
+    "schwer": true,
+    "braucht": "Braucht eine Klimmzugstange",
     "aktuell": 0,
     "einstieg": true,
     "stufen": [
@@ -54,6 +56,8 @@ export const PFADE = {
     ]
   },
   "Planche": {
+    "schwer": true,
+    "braucht": "Braucht Parallettes",
     "aktuell": 0,
     "einstieg": true,
     "stufen": [
@@ -114,6 +118,7 @@ export const PFADE = {
     ]
   },
   "Handstand": {
+    "braucht": "Braucht nur Boden, später eine freie Wand",
     "aktuell": 0,
     "einstieg": true,
     "stufen": [
@@ -154,8 +159,186 @@ export const PFADE = {
         "figur": "handstand"
       }
     ]
+  },
+  "L-Sit": {
+    "braucht": "Am Boden oder auf Parallettes",
+    "aktuell": 0,
+    "einstieg": true,
+    "stufen": [
+      {
+        "name": "Knie gebeugt",
+        "uebung": "L-Sit mit gebeugten Knien",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 15
+        },
+        "figur": "tuckSit"
+      },
+      {
+        "name": "Ein Bein",
+        "uebung": "L-Sit mit einem Bein",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 10
+        },
+        "figur": "oneLegSit"
+      },
+      {
+        "name": "L-Sit",
+        "uebung": "L-Sit",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 15
+        },
+        "figur": "lSit"
+      },
+      {
+        "name": "V-Sit",
+        "uebung": "V-Sit",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 5
+        },
+        "figur": "vSit"
+      }
+    ]
+  },
+  "Ellenbogenhebel": {
+    "braucht": "Die Ellenbogen stützen am Bauch",
+    "aktuell": 0,
+    "einstieg": true,
+    "stufen": [
+      {
+        "name": "Knie gebeugt",
+        "uebung": "Ellenbogenhebel mit gebeugten Knien",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 10
+        },
+        "figur": "bentElbow"
+      },
+      {
+        "name": "Straddle",
+        "uebung": "Straddle Ellenbogenhebel",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 10
+        },
+        "figur": "straddleElbow"
+      },
+      {
+        "name": "Voll",
+        "uebung": "Voller Ellenbogenhebel",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 15
+        },
+        "figur": "fullElbow"
+      }
+    ]
+  },
+  "Back Lever": {
+    "schwer": true,
+    "braucht": "Erst, wenn Schultern und Ellenbogen schmerzfrei sind",
+    "aktuell": 0,
+    "einstieg": true,
+    "stufen": [
+      {
+        "name": "German Hang",
+        "uebung": "German Hang",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 30
+        },
+        "figur": "germanHang",
+        "start_hoechstens": 20
+      },
+      {
+        "name": "Tuck",
+        "uebung": "Tuck Back Lever",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 15
+        },
+        "figur": "backTuck"
+      },
+      {
+        "name": "Advanced Tuck",
+        "uebung": "Advanced Tuck Back Lever",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 10
+        },
+        "figur": "backAdvTuck"
+      },
+      {
+        "name": "Straddle",
+        "uebung": "Straddle Back Lever",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 8
+        },
+        "figur": "backStraddle"
+      },
+      {
+        "name": "Voll",
+        "uebung": "Voller Back Lever",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 5
+        },
+        "figur": "backFull"
+      }
+    ]
+  },
+  "Human Flag": {
+    "schwer": true,
+    "braucht": "Braucht eine feste senkrechte Stange",
+    "aktuell": 0,
+    "einstieg": true,
+    "stufen": [
+      {
+        "name": "Senkrecht",
+        "uebung": "Senkrechte Flag",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 20
+        },
+        "figur": "flagVertical"
+      },
+      {
+        "name": "Tuck",
+        "uebung": "Tuck Human Flag",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 10
+        },
+        "figur": "flagTuck"
+      },
+      {
+        "name": "Straddle",
+        "uebung": "Straddle Human Flag",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 5
+        },
+        "figur": "flagStraddle"
+      },
+      {
+        "name": "Voll",
+        "uebung": "Volle Human Flag",
+        "aufstieg": {
+          "saetze": 3,
+          "sekunden": 5
+        },
+        "figur": "flagFull"
+      }
+    ]
   }
 };
+
+/* So viele Skills übt man höchstens gleichzeitig. */
+export const PLATZ = {schwer:2, leicht:1};
 
 export const REGELN = {
   "abzug_sekunden": 3,
@@ -219,12 +402,35 @@ export const CHECKLISTEN = {
   "Volle Planche": ["Arme gestreckt", "Eine waagerechte Linie von den Schultern bis zu den Zehen", "Position bis zur letzten Sekunde gehalten"],
   "Freier Handstand 10 s": ["Arme gestreckt", "Eine senkrechte Linie, kein Hohlkreuz", "Position bis zur letzten Sekunde gehalten"],
   "Freier Handstand 30 s": ["Arme gestreckt", "Eine senkrechte Linie, kein Hohlkreuz", "Position bis zur letzten Sekunde gehalten"],
+  "L-Sit mit gebeugten Knien": ["Arme gestreckt, Schultern nach unten gedrückt", "Füße in der Luft, Oberschenkel mindestens waagerecht", "Position bis zur letzten Sekunde gehalten"],
+  "L-Sit mit einem Bein": ["Arme gestreckt, Schultern nach unten gedrückt", "Ein Bein ganz gestreckt und waagerecht", "Position bis zur letzten Sekunde gehalten"],
+  "L-Sit": ["Arme gestreckt, Schultern nach unten gedrückt", "Beide Beine gestreckt und waagerecht", "Position bis zur letzten Sekunde gehalten"],
+  "V-Sit": ["Arme gestreckt, Schultern nach unten gedrückt", "Beine gestreckt und deutlich über der Waagerechten", "Position bis zur letzten Sekunde gehalten"],
+  "Ellenbogenhebel mit gebeugten Knien": ["Beide Ellenbogen stützen am Bauch", "Füße in der Luft, Oberkörper waagerecht", "Position bis zur letzten Sekunde gehalten"],
+  "Straddle Ellenbogenhebel": ["Beide Ellenbogen stützen am Bauch", "Beine gestreckt, Körper waagerecht", "Position bis zur letzten Sekunde gehalten"],
+  "Voller Ellenbogenhebel": ["Beide Ellenbogen stützen am Bauch", "Eine waagerechte Linie von den Schultern bis zu den Zehen", "Position bis zur letzten Sekunde gehalten"],
+  "German Hang": ["Arme gestreckt", "Ruhig gehangen, ohne Schwung und ohne Ziehen in der Schulter", "Position bis zur letzten Sekunde gehalten"],
+  "Tuck Back Lever": ["Arme durchgehend gestreckt", "Oberkörper waagerecht, Hüfte auf Schulterhöhe", "Position bis zur letzten Sekunde gehalten"],
+  "Advanced Tuck Back Lever": ["Arme gestreckt", "Rücken gerade und waagerecht, Hüfte auf Schulterhöhe", "Position bis zur letzten Sekunde gehalten"],
+  "Straddle Back Lever": ["Arme gestreckt", "Hüfte ganz gestreckt und auf Schulterhöhe", "Position bis zur letzten Sekunde gehalten"],
+  "Voller Back Lever": ["Arme gestreckt", "Eine waagerechte Linie von den Schultern bis zu den Zehen", "Position bis zur letzten Sekunde gehalten"],
+  "Senkrechte Flag": ["Beide Arme gestreckt", "Füße in der Luft, Hüfte neben der Stange", "Position bis zur letzten Sekunde gehalten"],
+  "Tuck Human Flag": ["Beide Arme gestreckt", "Oberkörper waagerecht, Hüfte nicht nach vorn gedreht", "Position bis zur letzten Sekunde gehalten"],
+  "Straddle Human Flag": ["Beide Arme gestreckt", "Körper waagerecht, Hüfte nicht nach vorn gedreht", "Position bis zur letzten Sekunde gehalten"],
+  "Volle Human Flag": ["Beide Arme gestreckt", "Eine waagerechte Linie von den Schultern bis zu den Zehen", "Position bis zur letzten Sekunde gehalten"],
 };
 
 export const HINWEISE = {
   "Handstand an der Wand": "Nimm eine freie Wand. An der Tür nur, wenn sie abgeschlossen ist und sich zu dir hin öffnet. Zum Rauskommen zur Seite abdrehen.",
   "Front Lever mit einem Bein": "Satz 1 und 3 mit dem schwächeren Bein: Das ist gestreckt, das andere angezogen.",
   "Planche Lean": "Markiere am Boden, wie weit deine Schultern vor den Händen sind.",
+  "L-Sit mit einem Bein": "Satz 1 und 3 mit dem schwächeren Bein: Das ist gestreckt, das andere angezogen.",
+  "Ellenbogenhebel mit gebeugten Knien": "Leg ein Kissen vor dich, falls du nach vorn kippst.",
+  "German Hang": "Fang mit den Füßen am Boden an. Geh nur so tief, wie es in den Schultern nicht wehtut.",
+  "Senkrechte Flag": "Satz 1 und 3 mit der schwächeren Seite. Nur an einer fest verankerten Stange, die sich nicht dreht.",
+  "Tuck Human Flag": "Satz 1 und 3 mit der schwächeren Seite. Nur an einer fest verankerten Stange, die sich nicht dreht.",
+  "Straddle Human Flag": "Satz 1 und 3 mit der schwächeren Seite. Nur an einer fest verankerten Stange, die sich nicht dreht.",
+  "Volle Human Flag": "Satz 1 und 3 mit der schwächeren Seite. Nur an einer fest verankerten Stange, die sich nicht dreht.",
 };
 
 export const LEICHTER = {
@@ -232,6 +438,10 @@ export const LEICHTER = {
   "Frogstand": "Frogstand, Zehen am Boden",
   "Planche Lean": "Planche Lean mit weniger Vorlage",
   "Handstand an der Wand": "Frogstand",
+  "L-Sit mit gebeugten Knien": "L-Sit mit gebeugten Knien, Zehen am Boden",
+  "Ellenbogenhebel mit gebeugten Knien": "Ellenbogenhebel, Zehen am Boden",
+  "German Hang": "German Hang, Füße am Boden",
+  "Senkrechte Flag": "Senkrechte Flag, ein Fuß am Boden",
 };
 
 export const BESCHREIBUNGEN = {
@@ -342,6 +552,121 @@ export const BESCHREIBUNGEN = {
     ["Atmung", "Ruhig weiteratmen."],
     ["Stopp", "Sobald sich der untere Rücken vom Boden löst."],
   ],
+  "tuckSit": [
+    ["Griff", "Parallettes schulterbreit neben der Hüfte. Am Boden geht es auch, ist aber schwerer."],
+    ["Arme", "Ganz gestreckt, Ellenbogen durchgedrückt."],
+    ["Schultern", "Nach unten drücken, weg von den Ohren. Brust raus."],
+    ["Beine", "Knie zur Brust ziehen, Füße vom Boden lösen."],
+    ["Stopp", "Sobald die Arme einknicken oder die Beine absinken. Auch, wenn Handgelenk oder Ellenbogen schmerzen."],
+  ],
+  "oneLegSit": [
+    ["Griff", "Parallettes schulterbreit neben der Hüfte. Am Boden geht es auch, ist aber schwerer."],
+    ["Arme", "Ganz gestreckt, Ellenbogen durchgedrückt."],
+    ["Schultern", "Nach unten drücken, weg von den Ohren. Brust raus."],
+    ["Beine", "Ein Bein gestreckt und waagerecht, das andere Knie angezogen. Wechsle die Seite von Satz zu Satz."],
+    ["Stopp", "Sobald die Arme einknicken oder die Beine absinken. Auch, wenn Handgelenk oder Ellenbogen schmerzen."],
+  ],
+  "lSit": [
+    ["Griff", "Parallettes schulterbreit neben der Hüfte. Am Boden geht es auch, ist aber schwerer."],
+    ["Arme", "Ganz gestreckt, Ellenbogen durchgedrückt."],
+    ["Schultern", "Nach unten drücken, weg von den Ohren. Brust raus."],
+    ["Beine", "Beide gestreckt, geschlossen und waagerecht. Oberschenkel fest, Zehen lang."],
+    ["Stopp", "Sobald die Arme einknicken oder die Beine absinken. Auch, wenn Handgelenk oder Ellenbogen schmerzen."],
+  ],
+  "vSit": [
+    ["Griff", "Parallettes schulterbreit neben der Hüfte. Am Boden geht es auch, ist aber schwerer."],
+    ["Arme", "Ganz gestreckt, Ellenbogen durchgedrückt."],
+    ["Schultern", "Nach unten drücken und die Hüfte vor die Hände schieben. Der Oberkörper lehnt leicht zurück."],
+    ["Beine", "Gestreckt und geschlossen, so weit nach oben, wie die Rückseite der Beine es zulässt."],
+    ["Stopp", "Sobald die Arme einknicken oder die Beine absinken. Auch, wenn Handgelenk oder Ellenbogen schmerzen."],
+  ],
+  "bentElbow": [
+    ["Hände", "Etwas enger als schulterbreit auf den Boden, Finger zeigen zur Seite oder leicht nach hinten."],
+    ["Ellenbogen", "Beugen und auf Höhe des Bauchnabels neben die Mitte in den Bauch stützen. Der Körper liegt auf den Ellenbogen."],
+    ["Beine", "Knie gebeugt, Unterschenkel nach oben. So liegt weniger Gewicht hinten."],
+    ["Balance", "Langsam nach vorn lehnen, bis die Füße von selbst abheben. Blick nach vorn auf den Boden."],
+    ["Stopp", "Sobald ein Fuß den Boden berührt oder Handgelenk oder Ellenbogen schmerzen."],
+  ],
+  "straddleElbow": [
+    ["Hände", "Etwas enger als schulterbreit auf den Boden, Finger zeigen zur Seite oder leicht nach hinten."],
+    ["Ellenbogen", "Beugen und auf Höhe des Bauchnabels neben die Mitte in den Bauch stützen. Der Körper liegt auf den Ellenbogen."],
+    ["Beine", "Gestreckt und weit gegrätscht. Je weiter, desto leichter."],
+    ["Balance", "Langsam nach vorn lehnen, bis die Füße von selbst abheben. Blick nach vorn auf den Boden."],
+    ["Stopp", "Sobald ein Fuß den Boden berührt oder Handgelenk oder Ellenbogen schmerzen."],
+  ],
+  "fullElbow": [
+    ["Hände", "Etwas enger als schulterbreit auf den Boden, Finger zeigen zur Seite oder leicht nach hinten."],
+    ["Ellenbogen", "Beugen und auf Höhe des Bauchnabels neben die Mitte in den Bauch stützen. Der Körper liegt auf den Ellenbogen."],
+    ["Körper", "Eine waagerechte Linie von den Schultern bis zu den Zehen. Bauch und Po fest, Beine geschlossen."],
+    ["Balance", "Langsam nach vorn lehnen, bis die Füße von selbst abheben. Blick nach vorn auf den Boden."],
+    ["Stopp", "Sobald ein Fuß den Boden berührt oder Handgelenk oder Ellenbogen schmerzen."],
+  ],
+  "germanHang": [
+    ["Arme", "Schulterbreit und gestreckt, hinter dem Körper."],
+    ["Rein", "Aus dem Hang mit angezogenen Knien rückwärts durch die Arme drehen und die Beine langsam sinken lassen. Am Anfang bleiben die Füße am Boden."],
+    ["Schultern", "Locker dehnen lassen, nie nachfedern."],
+    ["Raus", "Füße auf den Boden stellen und loslassen oder langsam zurückdrehen."],
+    ["Stopp", "Sobald es in Schulter, Ellenbogen oder Bizeps sticht oder zieht."],
+  ],
+  "backTuck": [
+    ["Arme", "Schulterbreit und ganz gestreckt, hinter dem Körper."],
+    ["Rein", "Aus dem Hang mit angezogenen Knien rückwärts durch die Arme drehen, dann langsam in die Waagerechte senken."],
+    ["Schultern", "Schulterblätter nach unten ziehen. Der Blick geht zum Boden."],
+    ["Beine", "Knie eng an die Brust, Hüfte auf Schulterhöhe."],
+    ["Stopp", "Sobald die Arme einknicken oder Schulter, Ellenbogen oder Bizeps ziehen."],
+  ],
+  "backAdvTuck": [
+    ["Arme", "Schulterbreit und ganz gestreckt, hinter dem Körper."],
+    ["Rein", "Aus dem Hang mit angezogenen Knien rückwärts durch die Arme drehen, dann langsam in die Waagerechte senken."],
+    ["Schultern", "Schulterblätter nach unten ziehen. Der Blick geht zum Boden."],
+    ["Rücken", "Gerade und waagerecht, Hüfte auf Schulterhöhe."],
+    ["Beine", "Oberschenkel senkrecht nach unten, Unterschenkel waagerecht."],
+    ["Stopp", "Sobald die Arme einknicken oder Schulter, Ellenbogen oder Bizeps ziehen."],
+  ],
+  "backStraddle": [
+    ["Arme", "Schulterbreit und ganz gestreckt, hinter dem Körper."],
+    ["Rein", "Aus dem Hang mit angezogenen Knien rückwärts durch die Arme drehen, dann langsam in die Waagerechte senken."],
+    ["Schultern", "Schulterblätter nach unten ziehen. Der Blick geht zum Boden."],
+    ["Hüfte", "Ganz gestreckt und auf Schulterhöhe. Bauch und Po fest, kein Hohlkreuz."],
+    ["Beine", "Gestreckt und weit gegrätscht. Je weiter, desto leichter."],
+    ["Stopp", "Sobald die Arme einknicken oder Schulter, Ellenbogen oder Bizeps ziehen."],
+  ],
+  "backFull": [
+    ["Arme", "Schulterbreit und ganz gestreckt, hinter dem Körper."],
+    ["Rein", "Aus dem Hang mit angezogenen Knien rückwärts durch die Arme drehen, dann langsam in die Waagerechte senken."],
+    ["Schultern", "Schulterblätter nach unten ziehen. Der Blick geht zum Boden."],
+    ["Körper", "Eine waagerechte Linie von den Schultern bis zu den Zehen. Bauch und Po fest, kein Hohlkreuz."],
+    ["Beine", "Geschlossen, Knie durchgedrückt, Zehen lang."],
+    ["Stopp", "Sobald die Arme einknicken oder Schulter, Ellenbogen oder Bizeps ziehen."],
+  ],
+  "flagVertical": [
+    ["Obere Hand", "Greift von oben und zieht. Der Arm ist gestreckt."],
+    ["Untere Hand", "Etwa eine Körperbreite tiefer, Finger zeigen nach unten. Sie drückt dich von der Stange weg, der Arm ist gestreckt."],
+    ["Schultern", "Die untere Schulter hochschieben, die obere nach unten ziehen. Der Körper zeigt zur Seite, nicht zum Boden."],
+    ["Körper", "Beide Füße lösen und den Körper senkrecht neben der Stange halten, Beine nach oben."],
+    ["Stopp", "Sobald ein Arm einknickt, die Hüfte absinkt oder Schulter oder Ellenbogen schmerzen."],
+  ],
+  "flagTuck": [
+    ["Obere Hand", "Greift von oben und zieht. Der Arm ist gestreckt."],
+    ["Untere Hand", "Etwa eine Körperbreite tiefer, Finger zeigen nach unten. Sie drückt dich von der Stange weg, der Arm ist gestreckt."],
+    ["Schultern", "Die untere Schulter hochschieben, die obere nach unten ziehen. Der Körper zeigt zur Seite, nicht zum Boden."],
+    ["Beine", "Oberkörper zur Waagerechten senken, Knie eng an die Brust."],
+    ["Stopp", "Sobald ein Arm einknickt, die Hüfte absinkt oder Schulter oder Ellenbogen schmerzen."],
+  ],
+  "flagStraddle": [
+    ["Obere Hand", "Greift von oben und zieht. Der Arm ist gestreckt."],
+    ["Untere Hand", "Etwa eine Körperbreite tiefer, Finger zeigen nach unten. Sie drückt dich von der Stange weg, der Arm ist gestreckt."],
+    ["Schultern", "Die untere Schulter hochschieben, die obere nach unten ziehen. Der Körper zeigt zur Seite, nicht zum Boden."],
+    ["Beine", "Gestreckt und weit gegrätscht, der Körper ist waagerecht."],
+    ["Stopp", "Sobald ein Arm einknickt, die Hüfte absinkt oder Schulter oder Ellenbogen schmerzen."],
+  ],
+  "flagFull": [
+    ["Obere Hand", "Greift von oben und zieht. Der Arm ist gestreckt."],
+    ["Untere Hand", "Etwa eine Körperbreite tiefer, Finger zeigen nach unten. Sie drückt dich von der Stange weg, der Arm ist gestreckt."],
+    ["Schultern", "Die untere Schulter hochschieben, die obere nach unten ziehen. Der Körper zeigt zur Seite, nicht zum Boden."],
+    ["Körper", "Eine waagerechte Linie von den Schultern bis zu den Zehen. Bauch und Po fest, Beine geschlossen."],
+    ["Stopp", "Sobald ein Arm einknickt, die Hüfte absinkt oder Schulter oder Ellenbogen schmerzen."],
+  ],
 };
 
 export const AUFWAERMEN = {
@@ -349,6 +674,10 @@ export const AUFWAERMEN = {
   "Front Lever": ["Scapula-Klimmzüge 2 × 6"],
   "Planche": ["Scapula-Liegestütze 1 × 10", "Lockere Liegestütze 1 × 8"],
   "Handstand": ["Scapula-Liegestütze 1 × 10", "Lockere Liegestütze 1 × 8"],
+  "L-Sit": ["Im Sitzen Beine gestreckt abheben 2 × 8", "Stütz mit gestreckten Armen, Schultern nach unten 2 × 10 s"],
+  "Ellenbogenhebel": ["Handgelenke in alle vier Richtungen dehnen, je 15 s", "Lockere Liegestütze 1 × 8"],
+  "Back Lever": ["Scapula-Klimmzüge 2 × 6", "Schultern hinter dem Rücken dehnen 2 × 20 s"],
+  "Human Flag": ["Scapula-Klimmzüge 2 × 6", "Seitstütz 1 × 20 s pro Seite", "Lockere Liegestütze 1 × 8"],
 };
 
 /* Übersicht nach einem Update: jedes Update mit neuen Funktionen bekommt hinten einen Eintrag (nr + 1), reine Fehlerbehebungen keinen. */
@@ -356,5 +685,9 @@ export const NEUES = [
   {nr:1, punkte:[
     ["Bestenliste", "Vergleich dich mit deinen Freunden. Du findest sie unter Pfade. Mitmachen ist freiwillig und geht nur mit Code."],
     ["Bin krank", "Der Knopf steht jetzt neben der Streak. Bis du auf „Bin gesund“ tippst, sind alle Tage frei."]
+  ]},
+  {nr:2, punkte:[
+    ["Vier neue Skills", "L-Sit, Ellenbogenhebel, Back Lever und Human Flag."],
+    ["Skills auswählen", "Unter Pfade tippst du auf „Skills“: höchstens zwei schwere und ein leichter. Ein Platz wird frei, wenn du ein Ziel erreichst oder mit einem Skill aufhörst."]
   ]}
 ];

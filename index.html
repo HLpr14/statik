@@ -222,10 +222,15 @@ button.pille{white-space:nowrap}
 .detail .figbox{height:180px;margin-bottom:8px}
 .detail p{font-size:15px;line-height:20px}
 .detail p.sec{font-size:12px;min-height:32px;line-height:16px;margin-top:2px}
-.towers{display:flex;gap:8px;align-items:flex-end;margin-top:auto;padding-top:10px}
-.col{flex:1;min-width:0;display:flex;flex-direction:column-reverse}
-.col h3{font-size:13px;text-align:center;padding-top:5px}
-.brick{width:100%;padding:2px 0}
+/* Türme: immer 3 nebeneinander, ab 4 seitlich scrollbar und die nächsten schauen 20 px herein */
+.rahmen{container-type:inline-size;margin:auto -20px 0;flex:none}
+.towers{display:flex;align-items:flex-end;overflow-x:auto;overflow-y:hidden;padding:10px 0 0 20px;scroll-snap-type:x mandatory;scroll-padding-inline:20px;overscroll-behavior-x:contain;scrollbar-width:none}
+.towers::-webkit-scrollbar{display:none}
+.towers.still{justify-content:center;overflow:visible;padding-right:20px;scroll-snap-type:none}
+.col{flex:none;width:calc((100cqw - 40px) / 3);display:flex;flex-direction:column-reverse;scroll-snap-align:start;scroll-snap-stop:always}
+.col h3{font-size:13px;text-align:center;padding-top:5px;white-space:nowrap}
+@media (max-width:380px){.col h3{font-size:12px}}
+.brick{width:100%;padding:2px 4px}
 .brick span{display:flex;align-items:center;justify-content:center;height:40px;padding:0 3px;border-radius:8px;background:#2c2c2e;color:#a1a1a8;font-size:12px;line-height:1.2}
 .brick.goal span{background:#363638;color:#b8b8be}
 .brick.passed span{background:#fff;color:#000}
@@ -258,6 +263,8 @@ button.pille.gesund{color:var(--accent)}
 .sheet.tall{height:calc(100% - env(safe-area-inset-top) - 32px)}
 .sheet .seg button{min-height:44px;font-size:14px}
 .sheet .fuss{margin-top:auto}
+.pille[aria-pressed=true]{background:rgba(255,255,255,.2);font-weight:600}
+.sheet .pillen{margin-top:0}
 .board{list-style:none}
 .board li{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:16px;color:var(--sec)}
 .board li.me{background:rgba(255,255,255,.14)}
@@ -265,6 +272,26 @@ button.pille.gesund{color:var(--accent)}
 .board .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .board .t{flex:none;font-size:15px}
 @media (max-height:700px){.rank{margin-top:10px;padding:12px}}
+/* Skills wählen */
+.satz{font-size:14px;line-height:20px;margin-top:8px}
+.gruppe{display:flex;justify-content:space-between;align-items:baseline;margin:18px 0 8px;font-size:17px}
+.gruppe span{font-size:13px;font-weight:400;color:var(--sec)}
+.zeile{display:flex;align-items:center;gap:10px;width:100%;min-height:64px;margin-bottom:8px;padding:8px 12px 8px 8px;border-radius:16px;text-align:left}
+.zeile .figbox{width:48px;height:48px;flex:none;padding:3px;border-radius:10px}
+.zeile .mitte{flex:1;min-width:0}
+.zeile b{display:block;font-size:16px}
+.zeile small{display:block;font-size:12px;line-height:16px;color:var(--sec)}
+.zeile .stand{flex:none;font-size:13px;font-weight:600}
+.zeile.uebt{box-shadow:inset 0 0 0 2px #fff}
+.zeile.passed{background:#fff;color:#000}
+.zeile.passed small{color:#48484d}
+.zeile.passed .figbox{background:#000}
+.zeile[aria-pressed=true]{background:rgba(255,255,255,.2)}
+.zeile[aria-disabled=true]{cursor:default;background:rgba(255,255,255,.04);box-shadow:none;color:#85858c}
+.zeile[aria-disabled=true] small{color:#85858c}
+.zeile[aria-disabled=true] .figbox{opacity:.35}
+.haupt{position:sticky;bottom:0;background:#000;padding:8px 0;box-shadow:0 40px #000}
+.pick[aria-disabled=true]{cursor:default;opacity:.4}
 /* einrichtung */
 h1{font-size:40px;line-height:1.1}
 .main:disabled{background:var(--glass);color:var(--faint);cursor:default}

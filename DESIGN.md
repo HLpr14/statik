@@ -18,7 +18,8 @@ Wer sich nicht überbietet, bekommt einen weißen Balken. In der unteren Leiste 
 - **Bestenliste:** Wer mitmacht, sieht unter der Zeitachse sein Fenster mit Platz und zwei Nachbarn. Die ganze Liste öffnet sich als hohes Blatt, auch über Pfade. Gefragt wird genau einmal. Weder Gelb noch Rot.
 - **Neu in Statik:** nach einem Update einmal auf Heute ein Blatt mit den neuen Funktionen, nie im Training und nie über einem anderen Blatt.
 - **Plan:** die Woche auf einen Blick, Tippen öffnet den Tag als Blatt von unten.
-- **Pfade:** gestapelte Bausteine je Skill, die Figur erscheint erst beim Antippen. Von einer geschafften Stufe aus geht es von Hand zurück, bestätigt durch einen zweiten Tipp.
+- **Pfade:** gestapelte Bausteine je Skill, die Figur erscheint erst beim Antippen. Zu sehen ist, was du übst, was in der Vorschau steht und was du geschafft hast (alles weiß). Bis drei Türme stehen sie still, ab vier laufen sie im Kreis, die nächsten schauen am Rand herein. Von einer geschafften Stufe aus geht es von Hand zurück, bestätigt durch einen zweiten Tipp.
+- **Skills:** hinter der Pille oben auf Pfade. Höchstens zwei schwere und ein leichter, eine Zeile je Skill. Antippen wählt, bei einem geübten merkt es zum Aufhören vor. Ein Hauptknopf erscheint nur, wenn sich etwas ändert, vor dem Aufhören fragt ein Blatt nach.
 - **Video prüfen:** kleiner Knopf bei der Übung, sobald sie fertig ist. Drei Haken, fehlt einer, die saubere Zeit dazu. Das Video selbst bleibt auf dem Handy.
 - **Training:** eigenes Fenster, das aus der Tageskarte herauswächst. Keine Leiste. Ausgang ist der Knopf unten, in der Pause ist er gesperrt. Fehlen Sätze, fragt die App einmal nach. Sonst endet das Training nur über „Schmerzen“.
 - **Halten:** Eine weiße Fläche steigt mit der Zeit, oben abgerundet, ab dem letzten Mal gelb. Figur und Zahl kehren sich um, wo die Fläche sie kreuzt. Tippen stoppt überall. Am Ziel springt nichts.

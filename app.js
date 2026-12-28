@@ -1,16 +1,19 @@
 // Oberfläche von Statik: Plan und Trainings kommen zur Laufzeit, die Regeln aus regeln.js.
 import { tokenSetzen, tokenLoeschen, verbindungPruefen, planLaden, trainingsLaden, trainingSpeichern, warteschlangeSenden, zwischenstand, istLokal, hatSchluessel, einrichtungLesen, einrichtungSpeichern, einrichtungKaputt, sicherungErstellen, sicherungEinlesen, HOECHSTENS, githubVerbunden, githubTrennen, githubLaden } from "./speicher.js";
 import { verfuegbar, anmeldungStarten, anmeldungOffen, anmeldungPruefen, anmeldungAbbrechen, zugangEinrichten } from "./github.js";
-import { aendern } from "./freunde.js";
+import { aendern, verteile, voll as belegtVoll, neueSkills, mitAuswahl } from "./freunde.js";
 import { einrichtungsAblauf, standZaehler } from "./einrichtung.js";
 import { plusTage, tageZwischen, wochentag, startwert, skillStand, tagesplan, streak, zeile, offeneVideos, ausblick, klimmzugFrage, ueberspringen, testReicht, istKrank } from "./regeln.js";
 import * as BL from "./liste.js";
-import { PFADE, NEUES } from "./inhalt.js";
+import { PFADE, PLATZ, NEUES } from "./inhalt.js";
 
 const SITZUNG = "statik.sitzung", STUNDEN = 4 * 36e5;
 /* gesetzt, solange der Schlüssel noch nie geprüft wurde */
 const UNGEPRUEFT = "statik.ungeprueft";
 let plan, trainings, heute, DAY, STEPS = [], T = null;
+/* der geladene Plan; "plan" ist er samt gewählter Skills, umgebaut wird immer von hier aus */
+let basis = null;
+const ableiten = () => { plan = basis && mitAuswahl(basis, trainings); };
 const EXIT = () => plan.regeln.abzug_sekunden; /* Sekunden von "raus aus der Übung" bis zum Tippen */
 const PAUSE = () => plan.regeln.satzpause_sekunden;
 const jetzt = () => new Date().toISOString();
@@ -132,9 +135,10 @@ function ablegen(t){
 /* was der Abgleich von GitHub geholt hat; gezeichnet wird nur ausserhalb von Training und Blatt */
 function nachziehen(){
   const z = zwischenstand(), vorher = JSON.stringify([plan, trainings]);
-  plan = z.plan ?? plan; trainings = z.trainings;
+  basis = z.plan ?? basis; trainings = z.trainings;
   verloren.forEach(merkeTraining);
   if (training()) merkeTraining(T);
+  ableiten();
   if (vorher === JSON.stringify([plan, trainings])) return;
   neuStand = true;
   if (!training() && !sheetEl && !ui.setup) render();
@@ -445,10 +449,16 @@ function listeSheet(){
   let skill = ui.listeSkill ?? SKILLS[0], laedt = true, fehler = null, blatt = null, austritt = false;
   const war = istMitglied();
   const ol = h("ol", {class:"board"}), info = h("p", {class:"sec center", role:"status"}), fuss = h("div", {class:"fuss"});
-  const seg = h("div", {class:"seg", role:"group", "aria-label":"Skill"}, ...SKILLS.map(s => btn("", s, () => { skill = ui.listeSkill = s; zeigen(); })));
+  const pillen = h("div", {class:"pillen", role:"group", "aria-label":"Skill"});
   const zeigen = () => {
     const liste = BL.rangliste(skill);
-    [...seg.children].forEach((b,i) => b.setAttribute("aria-pressed", String(SKILLS[i] === skill)));
+    /* nur Skills mit Einträgen, dazu der gewählte; neu gebaut nur, wenn sich das ändert, sonst ginge der Fokus verloren */
+    const namen = SKILLS.filter(s => s === skill || BL.rangliste(s).length);
+    if (pillen.dataset.namen !== namen.join()) {
+      pillen.dataset.namen = namen.join();
+      pillen.replaceChildren(...namen.map(s => btn("pille glass", s, () => { skill = ui.listeSkill = s; zeigen(); })));
+    }
+    [...pillen.children].forEach((b,i) => b.setAttribute("aria-pressed", String(namen[i] === skill)));
     ol.replaceChildren(...liste.map(e => h("li", {class:e.ich ? "me" : null}, h("span", {class:"p num"}, e.platz + "."), h("span", {class:"n"}, e.name), h("span", {class:"t"}, e.stufe + " " + e.sekunden + "\u00a0s"))));
     /* steht die Liste da, stört ein abgelehntes Senden nicht */
     info.textContent = fehler === "offline" ? "Keine Verbindung." : liste.length ? ""
@@ -474,7 +484,7 @@ function listeSheet(){
   };
   fuss.append(fussZeile());
   zeigen();
-  blatt = sheet("Bestenliste", [h("h3", {}, "Bestenliste"), seg, ol, info, fuss], () => { ui.sheet = null; render(); }, "tall");
+  blatt = sheet("Bestenliste", [h("h3", {}, "Bestenliste"), pillen, ol, info, fuss], () => { ui.sheet = null; render(); }, "tall");
   BL.auffrischen(trainings, {holen:true}).then(r => { laedt = false; fehler = r.fehler; if (r.geaendert) neuStand = true;
     if (war && !istMitglied() && !austritt) fuss.replaceChildren(fussZeile());
     zeigen();
@@ -617,7 +627,7 @@ function standFaellig(){
   if (!frage) return false;
   const letzte = trainings.filter(t => t.stand).at(-1)?.datum;
   return letzte !== heute && (tageZwischen(letzte ?? plan.beginn, heute) >= frage.alle_tage
-    || Object.keys(plan.pfade).some(k => !spaeter().includes(k) && standVon(k).wartet?.klimmzuege));
+    || Object.keys(plan.pfade).some(k => imPlan(k) && standVon(k).wartet?.klimmzuege));
 }
 function datenSheet(){
   if (istLokal()) {
@@ -718,21 +728,32 @@ const POSE = {
   frogstand:[94,146,27.5,242.5,22,170], lean:[105,105,-29,-29,-29,159], tuckPlanche:[116,116,5,228,2,170],
   advTuckPlanche:[124,124,0,265,0,170], straddlePlanche:[135,135,0,0,0,170], fullPlanche:[140,140,0,0,0,170],
   wallHandstand:[81.5,81.5,81.5,81.5,81.5,244.5], handstand:[90,90,90,90,90,250], tuckLever:[244,244,0,128,-30,180],
-  advTuckLever:[236,236,0,90,0,180], hollow:[-12,-12,-16,14,14,140], oneLegLever:[234,234,0,0,0,180], straddleLever:[225,225,0,0,0,180], fullLever:[220,220,0,0,0,180]
+  advTuckLever:[236,236,0,90,0,180], hollow:[-12,-12,-16,14,14,140], oneLegLever:[234,234,0,0,0,180], straddleLever:[225,225,0,0,0,180], fullLever:[220,220,0,0,0,180],
+  tuckSit:[74,74,-90,140,250,100], oneLegSit:[74,74,-90,180,180,100], lSit:[74,74,-90,180,180,100], vSit:[60,60,-110,125,125,80],
+  bentElbow:[116,165,0,0,90,175], straddleElbow:[116,165,0,0,0,175], fullElbow:[116,165,0,2,2,175],
+  germanHang:[250,250,-60,-85,-85,200], backTuck:[244,244,0,232,30,165], backAdvTuck:[236,236,0,270,0,165], backStraddle:[225,225,0,0,0,165], backFull:[220,220,0,0,0,165],
+  flagVertical:[39.4,39.4,80,90,90,270], flagTuck:[39.4,39.4,0,128,-30,180], flagStraddle:[39.4,39.4,0,0,0,180], flagFull:[39.4,39.4,0,0,0,180]
 };
 /* Posen auf Parallettes; Levers hängen an der Stange, der Rest steht mit den Händen am Boden */
-const PARALLETTES = ["lean","tuckPlanche","advTuckPlanche","straddlePlanche","fullPlanche"];
+const PARALLETTES = ["lean","tuckPlanche","advTuckPlanche","straddlePlanche","fullPlanche","tuckSit","oneLegSit","lSit","vSit"];
+const HAENGT = ["germanHang","backTuck","backAdvTuck","backStraddle","backFull"];
 const NAMES = {
   hollow:"Hollow Hold", frogstand:"Frogstand", lean:"Planche Lean", tuckPlanche:"Tuck Planche", advTuckPlanche:"Advanced Tuck Planche", straddlePlanche:"Straddle Planche", fullPlanche:"Volle Planche",
-  wallHandstand:"Handstand an der Wand", handstand:"Freier Handstand", tuckLever:"Tuck Front Lever", advTuckLever:"Advanced Tuck Front Lever", oneLegLever:"Front Lever mit einem Bein", straddleLever:"Straddle Front Lever", fullLever:"Voller Front Lever"
+  wallHandstand:"Handstand an der Wand", handstand:"Freier Handstand", tuckLever:"Tuck Front Lever", advTuckLever:"Advanced Tuck Front Lever", oneLegLever:"Front Lever mit einem Bein", straddleLever:"Straddle Front Lever", fullLever:"Voller Front Lever",
+  tuckSit:"L-Sit mit gebeugten Knien", oneLegSit:"L-Sit mit einem Bein", lSit:"L-Sit", vSit:"V-Sit",
+  bentElbow:"Ellenbogenhebel mit gebeugten Knien", straddleElbow:"Straddle Ellenbogenhebel", fullElbow:"Voller Ellenbogenhebel",
+  germanHang:"German Hang", backTuck:"Tuck Back Lever", backAdvTuck:"Advanced Tuck Back Lever", backStraddle:"Straddle Back Lever", backFull:"Voller Back Lever",
+  flagVertical:"Senkrechte Flag", flagTuck:"Tuck Human Flag", flagStraddle:"Straddle Human Flag", flagFull:"Volle Human Flag"
 };
 /* vector: fore, upper, torso, head, then leg A and leg B each as thigh, shin, length factor, then support (1 = bar above) */
 function vec(name){
   const [f,u,t,th,sh,hd] = POSE[name];
   let A = [th,sh,1], B = [th,sh,1];
-  if (name.startsWith("straddle")) { A = [11,11,.75]; B = [-11,-11,.75]; }
+  if (name.startsWith("straddle") || name === "backStraddle") { A = [11,11,.75]; B = [-11,-11,.75]; }
+  if (name === "flagStraddle") { A = [30,30,1]; B = [-30,-30,1]; } /* von vorn: Beine in voller Länge */
   if (name === "oneLegLever") { A = [0,0,1]; B = [128,-30,1]; }
-  return [f,u,t,hd,...A,...B, name.endsWith("Lever") ? 1 : 0];
+  if (name === "oneLegSit") B = [140,250,1];
+  return [f,u,t,hd,...A,...B, name.endsWith("Lever") || HAENGT.includes(name) ? 1 : 0];
 }
 const add = (p, len, deg) => [p[0] + len * Math.cos(deg * Math.PI/180), p[1] - len * Math.sin(deg * Math.PI/180)];
 function joints(v){
@@ -744,10 +765,11 @@ function figure(name, lot){
   if (!Object.hasOwn(POSE, name)) return null;
   /* Hollow Hold liegt: der Boden ist unter dem unteren Rücken, nicht unter den Händen */
   const v = vec(name), j = joints(v), lever = v[10], para = PARALLETTES.includes(name), back = name === "hollow", ground = back ? j.hip[1] + 8 : para ? 19 : 5;
+  const flag = name.startsWith("flag"), oben = [0,-75]; /* zweite Hand an der senkrechten Stange */
   /* Kontaktpunkte neben den Händen */
   const extra = name === "frogstand" ? [j.A[1], "Knie auf den Ellenbogen"] : name === "lean" ? [j.A[2], "Zehen am Boden"] : name === "wallHandstand" ? [j.A[2], "Zehen an der Wand"] : null;
-  const contacts = back ? [[j.hip[0], ground]] : extra ? [j.hand, extra[0]] : [j.hand];
-  const namen = back ? ["unterer Rücken am Boden"] : ["Hände " + (lever ? "an der Klimmzugstange" : para ? "auf den Parallettes" : "am Boden"), ...(extra ? [extra[1]] : [])];
+  const contacts = back ? [[j.hip[0], ground]] : flag ? [j.hand, oben] : extra ? [j.hand, extra[0]] : [j.hand];
+  const namen = back ? ["unterer Rücken am Boden"] : flag ? ["untere Hand an der Stange", "obere Hand an der Stange"] : ["Hände " + (lever ? "an der Klimmzugstange" : para ? "auf den Parallettes" : "am Boden"), ...(extra ? [extra[1]] : [])];
   const svg = h("svg", {class:"fig", role:"img", "aria-label":NAMES[name] + ", Kontakt: " + namen.join(", "), preserveAspectRatio:"xMidYMid meet"});
   svg.kontakte = contacts.map((p, i) => [p, namen[i]]);
   const line = (pts, w, c) => h("s:polyline", {points:pts.map(p => p.map(n => n.toFixed(1))).join(" "), fill:"none", stroke:c, "stroke-width":w, "stroke-linecap":"round", "stroke-linejoin":"round"});
@@ -758,7 +780,7 @@ function figure(name, lot){
   const head = (r, col) => h("s:circle", {cx:j.head[0], cy:j.head[1], r, fill:col});
   const sline = (x1,y1,x2,y2,w=2.5*k,c="#6E6E74") => h("s:line", {x1,y1,x2,y2,stroke:c,"stroke-width":w,"stroke-linecap":"round"});
   const gear = (x1,y1,x2,y2,w) => sline(x1,y1,x2,y2,w,"#8E8E93");
-  const pts = [j.hand,j.el,j.sho,j.hip,...j.A,...j.B];
+  const pts = [j.hand,j.el,j.sho,j.hip,...j.A,...j.B, ...(flag ? [oben] : [])];
   const xs = pts.map(p => p[0]).concat(j.head[0]-11, j.head[0]+11), ys = pts.map(p => p[1]).concat(j.head[1]-11, j.head[1]+11);
   const wall = name === "wallHandstand" ? 36 : null;
   if (name.endsWith("andstand")) xs.push(-40, wall ?? 40); /* Handstände sind schmal, der Boden braucht Breite */
@@ -768,6 +790,7 @@ function figure(name, lot){
   if (para) { xs.push(-30, 30); ys.push(ground); }
   for (const [x,y] of contacts) { xs.push(x - 11*k, x + 11*k); ys.push(y - 11*k, y + 11*k); }
   if (lever) svg.append(gear(0,0,0,-40,5)); /* von der Seite ist die Stange nur ein Punkt */
+  else if (flag) { svg.append(gear(0, Math.min(...ys), 0, Math.max(...ys) + 14, 5)); ys.push(Math.max(...ys) + 14); }
   else {
     svg.append(sline(Math.min(...xs), ground, wall ?? Math.max(...xs), ground));
     if (wall) svg.append(sline(wall, ground, wall, Math.min(...ys)));
@@ -775,7 +798,7 @@ function figure(name, lot){
   }
   /* Lot durch die Hände, Bogen und Gradzahl: macht die Neigung der Arme sichtbar, wo es auf sie ankommt */
   let grad = null, arc = null;
-  if (lot && (para || lever)) {
+  if (lot && (para || lever) && !name.endsWith("Sit") && name !== "germanHang") {
     const ende = lever ? Math.max(...ys) + 14 : Math.min(...ys) - 14;
     ys.push(ende);
     const l = sline(0, 0, 0, ende, 2*k, "#A1A1A8"); l.setAttribute("stroke-dasharray", 5*k + " " + 5*k); svg.append(l);
@@ -791,7 +814,7 @@ function figure(name, lot){
   const disc = ([cx,cy], r, fill) => h("s:circle", {cx, cy, r:r*k, fill});
   svg.ring = 10.5*k;
   svg.append(...limb(leg(j.B), "#5A5A60"), ...limb([[[j.sho,j.hip],17]], "#fff"), ...limb(leg(j.A), "#fff"), joint(j.hip, 6.5), ...(arc ? [arc] : []), /* über Rumpf und Beinen, sonst verdecken sie den Bogen */
-    ...limb([[[j.hand,j.el,j.sho],8]], "#fff"), joint(j.sho, 8.5), head(13.5, "#000"), head(11, "#fff"),
+    ...limb([[[j.hand,j.el,j.sho],8], ...(flag ? [[[oben,j.sho],8]] : [])], "#fff"), joint(j.sho, 8.5), head(13.5, "#000"), head(11, "#fff"),
     ...contacts.flatMap(c => [disc(c, 10.5, "#000"), disc(c, 8, "#fff"), disc(c, 3.8, "#000")]));
   if (grad) svg.append(grad);
   const x0 = Math.min(...xs)-6, y0 = Math.min(...ys)-6;
@@ -953,7 +976,7 @@ function ausblickZeilen(){
   if (S.aborted != null || !(done() || S.finished)) return [];
   const ungeprueft = skill => STEPS.some(s => s.skill === skill && s.filmen && !T.videos?.[s.name] && eintraege(s).some(x => x && !x.vonTest && !x.schmerz));
   const skills = new Set((T?.saetze || []).filter(x => x.art !== "schmerz" && x.skill && !ungeprueft(x.skill)).map(x => x.skill));
-  if (T?.klimmzuege != null) skills.add(Object.keys(plan.pfade).find(k => plan.pfade[k].stufen.some(s => s.klimmzuege)));
+  if (T?.klimmzuege != null) skills.add(Object.keys(plan.pfade).find(k => imPlan(k) && plan.pfade[k].stufen.some(s => s.klimmzuege)));
   return [...skills].flatMap(k => {
     const text = plan.pfade[k] && ausblick(standVon(k));
     return text ? [P("sec", k + ": " + text)] : [];
@@ -997,7 +1020,8 @@ const canStart = () => ui.page === "today" && !S.started && !DAY.frei && zaehlt(
 function home(){
   const root = h("div", {style:"position:absolute;inset:0"});
   const sc = h("div", {class:"screen " + ui.page + (training() ? " training" : "")});
-  if (ui.page === "paths") sc.append(h("div", {class:"title"}, h("h2", {}, "Pfade"), BL.moeglich() ? btn("pille glass", "Bestenliste", () => { ui.listeSkill = ui.pick?.[0]; openSheet("liste", "liste"); }, {"data-key":"liste"}) : null), ...pathsView());
+  if (ui.page === "paths" && ui.skills) sc.append(h("div", {class:"title"}, btn("pille glass", "Zurück", () => skillsOeffnen(false), {"data-key":"zurueck"}), h("h2", {}, "Skills")), ...skillsView());
+  else if (ui.page === "paths") sc.append(h("div", {class:"title"}, h("h2", {}, "Pfade"), btn("pille glass", "Skills", () => skillsOeffnen(true), {"data-key":"skills"}), BL.moeglich() ? btn("pille glass", "Bestenliste", () => { ui.listeSkill = ui.pick?.[0]; openSheet("liste", "liste"); }, {"data-key":"liste"}) : null), ...pathsView());
   else if (ui.page === "plan") sc.append(...planView());
   else sc.append(...todayView());
   if (!training()) sc.append(h("div", {class:"meta stand"}, btn("", standText(), () => openSheet("daten", "daten"), {"data-key":"daten", "data-stand":""})));
@@ -1046,8 +1070,10 @@ function planView(){
     ab != null ? P("sec note", vorschauText(w < ab)) : ""
   ];
 }
-/* Skills, die im Wochenplan noch keinen Schritt haben */
-const spaeter = () => Object.keys(plan.pfade).filter(k => !plan.tage.some(t => t.schritte?.some(s => s.skill === k)));
+const inTagen = (tage, k) => !!tage?.some(t => t.schritte?.some(s => s.skill === k));
+const imPlan = k => inTagen(plan.tage, k), geplant = k => inTagen(plan.vorschau?.tage, k);
+/* Skills, die erst die Vorschau bringt */
+const spaeter = () => Object.keys(plan.pfade).filter(k => geplant(k) && !imPlan(k));
 function vorschauText(vorher){
   if (vorher || !plan.vorschau.hinweis) return spaeter().join(", ") + " startet frühestens am " + datumText(plan.vorschau.ab) + ".";
   return plan.vorschau.hinweis;
@@ -1083,7 +1109,9 @@ function mitHilfe(name, knopf){
   return [name.slice(0, i), h("span", {class:"fest"}, name.slice(i), knopf)];
 }
 /* Welche Zeile der Beschreibung zu welchem Kontaktpunkt gehört, Reihenfolge wie in figure() */
-const KONTAKTZEILE = {frogstand:["Hände","Arme"], lean:["Griff","Körper"], wallHandstand:["Hände","Körper"], handstand:["Hände"], hollow:["Rücken"]};
+const KONTAKTZEILE = {frogstand:["Hände","Arme"], lean:["Griff","Körper"], wallHandstand:["Hände","Körper"], handstand:["Hände"], hollow:["Rücken"],
+  bentElbow:["Hände"], straddleElbow:["Hände"], fullElbow:["Hände"],
+  ...Object.fromEntries(["flagVertical","flagTuck","flagStraddle","flagFull"].map(f => [f, ["Untere Hand","Obere Hand"]]))};
 function formSheet(figur, i){
   const s = i === "" ? null : STEPS[+i];
   const paare = plan.beschreibungen[figur], zeilen = paare.map(([wo, wie]) => h("div", {}, h("dt", {}, wo), h("dd", {}, wie))), dl = h("dl", {class:"form"}, ...zeilen);
@@ -1142,11 +1170,12 @@ function pathsView(){
   const detail = h("div", {class:"detail", "aria-live":"polite"});
   const bricks = [];
   const limit = s => s.aufstieg.saetze + " × " + s.aufstieg.sekunden + " s";
-  const stand = Object.fromEntries(Object.keys(plan.pfade).map(name => [name, standVon(name)]));
+  const skills = sichtbar(), stand = Object.fromEntries(skills.map(name => [name, standVon(name)]));
+  if (!skills.length) return [P("sec center", "Noch kein Skill ausgewählt.")];
   const status = (name,i) => {
-    const {stufen} = plan.pfade[name], aktuell = stand[name].nr - 1;
+    const {stufen} = plan.pfade[name], aktuell = jetzigeStufe(name, stand[name]);
     if (i < aktuell) return "Geschafft.";
-    if (i === aktuell) return spaeter().includes(name) ? plan.vorschau ? "Startet frühestens am " + datumText(plan.vorschau.ab) + "." : "Nicht in deinem Plan." : ["Hier bist du.", !stand[name].aufgestiegen && ausblick(stand[name])].filter(Boolean).join(" ");
+    if (i === aktuell) return spaeter().includes(name) ? "Startet frühestens am " + datumText(plan.vorschau.ab) + "." : ["Hier bist du.", !stand[name].aufgestiegen && ausblick(stand[name])].filter(Boolean).join(" ");
     return "Noch gesperrt." + (stufen[i].bedingung ? " Offen: " + stufen[i].bedingung + "." : "");
   };
   /* zwei Tipps; jeder andere Baustein baut den Knopf neu und nimmt die Rückfrage zurück */
@@ -1161,21 +1190,133 @@ function pathsView(){
   const pick = (name, i) => {
     ui.pick = [name, i];
     const p = plan.pfade[name], s = p.stufen[i];
-    detail.replaceChildren(figbox(s.figur), h("h3", {}, ...mitHilfe(s.name, hilfe(s.figur))), P("", (i === p.stufen.length - 1 ? "Ziel: " : "Aufstieg ab ") + limit(s) + (s.vorlaeufig ? " (vorläufig)" : "")), P("sec", status(name, i)), ...(i < stand[name].nr - 1 ? [zurueck(name, s.name)] : []));
+    detail.replaceChildren(figbox(s.figur), h("h3", {}, ...mitHilfe(s.name, hilfe(s.figur))), P("", (i === p.stufen.length - 1 ? "Ziel: " : "Aufstieg ab ") + limit(s) + (s.vorlaeufig ? " (vorläufig)" : "")), P("sec", status(name, i)), ...(imPlan(name) && i < stand[name].nr - 1 ? [zurueck(name, s.name)] : []));
     bricks.forEach(([b, key]) => b.setAttribute("aria-pressed", String(key === name + i)));
   };
-  const towers = h("div", {class:"towers"}, ...Object.entries(plan.pfade).map(([name,p]) => h("div", {class:"col"}, h("h3", {}, name), ...p.stufen.map((s,i) => {
-    const aktuell = stand[name].nr - 1, state = i < aktuell ? "passed" : i === aktuell ? "current" : "locked";
-    const b = btn("brick " + state + (i === p.stufen.length - 1 ? " goal" : ""), null, () => pick(name, i), {"aria-label":name + ": " + s.name + ", " + limit(s) + ". " + status(name, i)});
-    b.append(h("span", {}, s.name));
-    bricks.push([b, name + i]);
-    return b;
-  }))));
-  if (!plan.pfade[ui.pick?.[0]]?.stufen[ui.pick[1]]) ui.pick = firstPick();
+  /* ab vier Skills laufen die Türme im Kreis: dieselbe Reihe RUNDEN-mal, angesagt und per Tab erreichbar ist nur die mittlere */
+  const kreis = skills.length > 3, n = skills.length;
+  const towers = h("div", {class:kreis ? "towers" : "towers still"}, ...Array.from({length:kreis ? RUNDEN : 1}, (_,k) => skills.map(name => {
+    const p = plan.pfade[name], kopie = kreis && k !== MITTE;
+    const col = h("div", {class:"col", ...(kopie && {"aria-hidden":"true"})}, h("h3", {}, name), ...p.stufen.map((s,i) => {
+      const aktuell = jetzigeStufe(name, stand[name]), state = i < aktuell ? "passed" : i === aktuell ? "current" : "locked";
+      const b = btn("brick " + state + (i === p.stufen.length - 1 ? " goal" : ""), null, () => { pick(name, i); zeig("smooth"); }, {"aria-label":name + ": " + s.name + ", " + limit(s) + ". " + status(name, i), ...(kopie && {tabindex:"-1"})});
+      /* Chrome holt halb sichtbare Türme beim Tabben nicht selbst ins Bild */
+      b.addEventListener("focus", () => { if (b.matches(":focus-visible")) zeig("auto"); });
+      b.append(h("span", {}, s.name));
+      bricks.push([b, name + i]);
+      return b;
+    }));
+    const zeig = behavior => kreis && col.scrollIntoView({inline:"nearest", block:"nearest", behavior:calm.matches ? "auto" : behavior});
+    return col;
+  })).flat());
+  if (!skills.includes(ui.pick?.[0]) || !plan.pfade[ui.pick[0]].stufen[ui.pick[1]]) ui.pick = firstPick();
   pick(...ui.pick);
-  return [detail, towers];
+  if (kreis) {
+    /* mit Nachkommastellen: offsetLeft rundet, über 40 Türme läuft das auseinander */
+    const breite = () => towers.children[1].getBoundingClientRect().left - towers.children[0].getBoundingClientRect().left;
+    /* welcher Turm links steht, als Zahl über alle Runden */
+    const links = () => towers.scrollLeft / breite();
+    towers.addEventListener("scroll", () => ui.links = Math.round(links()) % n);
+    /* Steht die Ansicht, geht es ungesehen in die mittlere Runde zurück.
+       shortcut: ohne scrollend (Safari vor 26.2) ist nach zehn Runden Schluss, sonst eigene Ruheerkennung bauen */
+    towers.addEventListener("scrollend", () => {
+      const turm = links(), k = Math.floor(Math.round(turm) / n);
+      /* ein neuer Fingertipp meldet auch mitten im Einrasten scrollend: dann nicht springen */
+      if (k !== MITTE && Math.abs(turm - Math.round(turm)) < .02) towers.scrollLeft += (MITTE - k) * n * breite();
+    });
+    /* nach dem Neuzeichnen dieselbe Stelle, der gewählte Turm immer im Bild */
+    ui.mounted = () => {
+      const j = skills.indexOf(ui.pick[0]);
+      if (ui.links == null || (j - ui.links + n) % n > 2) ui.links = j;
+      towers.scrollLeft = (MITTE * n + ui.links % n) * breite();
+    };
+  }
+  return [detail, h("div", {class:"rahmen"}, towers)];
 }
-const firstPick = () => { const name = Object.keys(plan.pfade).find(k => !spaeter().includes(k)) ?? Object.keys(plan.pfade)[0]; return [name, standVon(name).nr - 1]; };
+const RUNDEN = 21, MITTE = 10;
+/* Index der Stufe, auf der man steht; nach dem Ziel liegen alle dahinter */
+const jetzigeStufe = (name, stand) => stand.geschafft ? plan.pfade[name].stufen.length : stand.nr - 1;
+/* Türme gibt es nur für das, was man übt, demnächst übt oder geschafft hat */
+const sichtbar = () => Object.keys(plan.pfade).filter(k => imPlan(k) || geplant(k) || standVon(k).geschafft);
+const firstPick = () => {
+  const skills = sichtbar(), name = skills.find(imPlan) ?? skills[0];
+  return name && [name, Math.min(jetzigeStufe(name, standVon(name)), plan.pfade[name].stufen.length - 1)];
+};
+
+/* Skills wählen und aufhören. ui.skills hält die Vormerkungen, bis gespeichert ist */
+const und = a => new Intl.ListFormat("de").format(a);
+const aktuelleSkills = () => istLokal() ? einrichtungLesen().skills : Object.keys(PFADE).filter(k => plan.pfade[k] && (imPlan(k) || geplant(k)));
+const fertigeSkills = () => Object.keys(PFADE).filter(k => plan.pfade[k] && standVon(k).geschafft);
+function wechsel(){
+  const aktuell = aktuelleSkills(), fertig = fertigeSkills(), {weg, dazu} = ui.skills;
+  return {aktuell, fertig, weg:[...weg], dazu:[...dazu], besetzt:[...aktuell.filter(k => !fertig.includes(k) && !weg.has(k)), ...dazu]};
+}
+function skillsOeffnen(an){
+  view.querySelector(".screen").scrollTop = 0;
+  ui.skills = an ? {weg:new Set(), dazu:new Set(), meldung:""} : null;
+  ui.back = an ? "zurueck" : "skills"; render();
+}
+function skillsView(){
+  const {weg, dazu, meldung} = ui.skills, {aktuell, fertig, besetzt} = wechsel();
+  const alle = Object.keys(PFADE), gleich = (a, b) => !!PFADE[a].schwer === !!PFADE[b].schwer;
+  /* zählt nach jeder Änderung neu, "besetzt" ist der Stand beim Zeichnen */
+  const anzahlIn = k => wechsel().besetzt.filter(x => gleich(x, k)).length;
+  const waehlen = (k, an) => { an(); ui.skills.meldung = ""; ui.back = "zeile" + k; render(); };
+  const zeile = k => {
+    const ziel = (plan.pfade[k] ?? PFADE[k]).stufen.at(-1), geschafft = fertig.includes(k), dran = aktuell.includes(k);
+    const an = dazu.has(k), zu = !dran && !an && belegtVoll(besetzt, k);
+    const inhalt = [h("div", {class:"figbox", "aria-hidden":"true"}, figure(PFADE[k].stufen[0].figur)),
+      h("span", {class:"mitte"}, h("b", {}, k), h("small", {}, dran || geschafft ? "Ziel: " + ziel.name + (ziel.aufstieg.saetze > 1 ? ", " + ziel.aufstieg.saetze + "\u00a0×\u00a0" + ziel.aufstieg.sekunden + "\u00a0s" : "") : PFADE[k].braucht)),
+      h("span", {class:"stand"}, geschafft ? "Geschafft" : dran ? (weg.has(k) ? "Hörst du auf" : "Übst du") : an ? "Ausgewählt" : zu ? "" : "Auswählen")];
+    if (geschafft) return h("div", {class:"zeile passed"}, ...inhalt);
+    const b = dran ? btn("zeile uebt glass", null, () => waehlen(k, () => {
+      if (!weg.delete(k)) return weg.add(k);
+      /* der Platz ist wieder belegt: die zuletzt gewählten fallen zurück */
+      for (const x of [...dazu].reverse()) if (gleich(x, k) && anzahlIn(k) > PLATZ[PFADE[k].schwer ? "schwer" : "leicht"]) dazu.delete(x);
+    }), {"aria-pressed":String(weg.has(k)), "data-key":"zeile" + k})
+      : btn("zeile glass", null, () => waehlen(k, () => { if (!dazu.delete(k) && !zu) dazu.add(k); }), {"aria-pressed":String(an), "aria-disabled":String(zu), "data-key":"zeile" + k});
+    b.append(...inhalt);
+    return b;
+  };
+  const gruppe = (titel, schwer) => {
+    const liste = alle.filter(k => !!PFADE[k].schwer === schwer), platz = PLATZ[schwer ? "schwer" : "leicht"];
+    return h("div", {role:"group", "aria-label":titel}, h("h3", {class:"gruppe"}, titel, h("span", {}, besetzt.filter(k => !!PFADE[k].schwer === schwer).length + " von " + platz + " belegt")), ...liste.map(zeile));
+  };
+  const frei = alle.some(k => !belegtVoll(besetzt, k));
+  const out = [P("sec satz", frei || dazu.size ? "Such dir etwas aus. Danach bleibst du dabei, bis du das Ziel erreicht hast." : "Ein Platz wird frei, sobald du ein Ziel erreichst. Willst du mit einem Skill aufhören, tipp ihn an."),
+    gruppe("Schwer", true), gruppe("Leicht", false)];
+  if (weg.size || dazu.size) {
+    const leer = !neueSkills(wechsel()).length;
+    out.push(h("div", {class:"haupt"}, leer ? P("sec center", "Ein Skill muss bleiben.") : null, meldung ? h("p", {class:"center", role:"status"}, meldung) : null,
+      btn("main", dazu.size ? "Damit starten" : "Aufhören", () => weg.size ? openSheet("aufhoeren", "speichern") : skillsSpeichern(), {"data-key":"speichern", disabled:leer ? "" : null})));
+  }
+  return out;
+}
+function aufhoerenSheet(){
+  const namen = und([...ui.skills.weg]);
+  return sheet("Mit " + namen + " aufhören?", [h("h3", {}, "Mit " + namen + " aufhören?"), P("sec", "Du hast das Ziel noch nicht erreicht. Dein Stand bleibt gespeichert, falls du wieder anfängst."),
+    btn("main", "Ja, aufhören", () => { sheetEl.close(); skillsSpeichern(); }), btn("quietbtn", "Weiter üben", () => sheetEl.close())],
+    () => { ui.sheet = null; render(); });
+}
+function skillsSpeichern(){
+  /* über Mitternacht offen geblieben: nichts in den alten Tag schreiben */
+  if (ortsdatum() !== heute) return laden();
+  const w = wechsel(), skills = neueSkills(w), neu = w.dazu[0];
+  if (istLokal()) {
+    const e = einrichtungLesen(), tage = Object.entries(e.tage).map(([tag, name]) => ({tag:+tag, name}));
+    const fehler = einrichten({skills, belegung:verteile(skills, tage, e.belegung).plan}, false, "paths");
+    if (fehler) { ui.skills.meldung = fehler; return render(); }
+  } else {
+    /* eine zweite Wahl nach dem Training gilt erst ab morgen, die von heute früh bleibt dann stehen */
+    const ab = giltAb();
+    ergaenzen(heute, {auswahl:[...[].concat(trainingAm(heute)?.auswahl ?? []).filter(a => a?.ab !== ab), {ab, skills}]});
+    ableiten(); laden();
+  }
+  view.querySelector(".screen").scrollTop = 0;
+  ui.skills = null; ui.links = null;
+  ui.pick = neu ? [neu, jetzigeStufe(neu, standVon(neu))] : firstPick();
+  render();
+}
 
 /* shell */
 const app = document.getElementById("app"), view = h("div", {id:"view"});
@@ -1187,8 +1328,8 @@ const tab = (page, text, image) => {
   const go = () => {
     view.querySelector(".screen").scrollTop = 0;
     if (page === "plan") ui.week = clampWeek(weekNow());
-    if (page === "paths") ui.pick = firstPick();
-    ui.page = page; render();
+    if (page === "paths") { ui.pick = firstPick(); ui.links = null; }
+    ui.skills = null; ui.page = page; render();
   };
   const b = btn("", null, go, {"data-page":page});
   b.go = go; b.setAttribute("data-key", "tab-" + page); b.append(image, text); return b;
@@ -1347,7 +1488,7 @@ function syncSheet(){
   if (key === sheetKey) return false;
   sheetEl?.remove(); sheetKey = key;
   const [kind, a, b] = (key || "").split(":");
-  sheetEl = !key ? null : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "gesund" ? gesundSheet() : kind === "liste" ? listeSheet() : kind === "mitmachen" ? mitmachenSheet() : kind === "frage" ? frageSheet() : kind === "neu" ? neuesSheet() : kind === "klimmzuege" ? klimmzugSheet() : kind === "video" ? videoSheet(a, key.split(":").slice(2).join(":")) : kind === "umzug" ? E.verschieben(+a) : kind === "uebernehmen" ? uebernehmenSheet() : kind === "stand" ? standSheet() : kind === "leer" ? leerSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
+  sheetEl = !key ? null : kind === "aufhoeren" ? aufhoerenSheet() : kind === "warm" ? warmSheet(+a) : kind === "day" ? daySheet(+a, +b) : kind === "streak" ? streakSheet() : kind === "daten" ? datenSheet() : kind === "end" ? endSheet() : kind === "weh" ? wehSheet() : kind === "gesund" ? gesundSheet() : kind === "liste" ? listeSheet() : kind === "mitmachen" ? mitmachenSheet() : kind === "frage" ? frageSheet() : kind === "neu" ? neuesSheet() : kind === "klimmzuege" ? klimmzugSheet() : kind === "video" ? videoSheet(a, key.split(":").slice(2).join(":")) : kind === "umzug" ? E.verschieben(+a) : kind === "uebernehmen" ? uebernehmenSheet() : kind === "stand" ? standSheet() : kind === "leer" ? leerSheet() : kind === "form" ? formSheet(a, b) : resultSheet();
   if (sheetEl) {
     app.append(sheetEl);
     const box = sheetEl.firstChild;
@@ -1379,7 +1520,7 @@ function setupScreen(){
       const geladen = await planLaden(pruefen);
       if (geladen.plan && !geladen.fehler) {
         const t = await trainingsLaden();
-        feld.value = ""; plan = geladen.plan; trainings = t.trainings; schluessel = false; ui.setup = false; laden(); abgleichen(); return;
+        feld.value = ""; basis = geladen.plan; trainings = t.trainings; ableiten(); schluessel = false; ui.setup = false; laden(); abgleichen(); return;
       }
       r = "fehler";
     }
@@ -1513,14 +1654,15 @@ function leerSheet(){
   const text = !n ? "In deinem Konto liegt noch nichts." : n + (n === 1 ? " Training geholt. Richte Statik noch ein, es bleibt erhalten." : " Trainings geholt. Richte Statik noch ein, sie bleiben erhalten.");
   return sheet("Von GitHub holen", [h("h3", {}, "Von GitHub holen"), P("sec", text), btn("main", "Weiter", () => sheetEl.close())], () => { ui.sheet = null; render(); });
 }
+/* wer heute schon fertig ist, bekommt die neue Aufteilung ab morgen */
+const giltAb = () => trainingAm(ortsdatum())?.ende ? plusTage(ortsdatum(), 1) : ortsdatum();
 /* Einrichtung für Freunde: speichern, dann mit dem gebauten Plan neu aufbauen */
-function einrichten(antworten, neu){
-  /* wer heute schon fertig ist, bekommt die neue Aufteilung ab morgen */
-  const ab = trainingAm(ortsdatum())?.ende ? plusTage(ortsdatum(), 1) : ortsdatum();
+function einrichten(antworten, neu, seite = "today"){
+  const ab = giltAb();
   try { einrichtungSpeichern(neu ? {version:1, beginn:ortsdatum(), ...antworten} : aendern(einrichtungLesen(), antworten, ab)); }
   catch (f) { return f.message; }
   if (neu) navigator.storage?.persist?.().catch(() => {});
-  E.vergessen(); ui.setup = false; ui.page = "today"; schluessel = false; aufbauen(false);
+  E.vergessen(); ui.setup = false; ui.page = seite; schluessel = false; aufbauen(false);
   /* vor dem ersten Training: sonst gälte eine neue Einrichtung mehr als die alte im Repo */
   if (githubVerbunden()) abgleichen();
 }
@@ -1610,11 +1752,12 @@ async function abgleichen(){
     const a = await warteschlangeSenden(), b = await planLaden(pruefen), c = await trainingsLaden();
     if (!istLokal()) ghStand = null; else if (lauf === ghLauf && verbunden) ghStand = a;
     schluessel = !istLokal() && [a, b, c].some(r => schluesselFehler(r.fehler));
-    plan = b.plan ?? plan; trainings = c.trainings;
+    basis = b.plan ?? basis; trainings = c.trainings;
     if (hatSchluessel() && b.plan && !b.fehler) localStorage.removeItem(UNGEPRUEFT);
     datenFehler = istLokal() ? c.fehler : null;
     verloren.forEach(merkeTraining);
     if (training()) merkeTraining(T);
+    ableiten();
     if (vorher !== JSON.stringify([plan, trainings])) neuStand = true;
     if (!hatte && plan) { ui.week = clampWeek(weekNow()); if (ui.setup !== "github") ui.setup = false; }
     if (neuStand && plan && !training() && !sheetEl && !ui.setup) render(); else if (offen.length && !verloren.size) zeichneStand(); else zeigeStand();
@@ -1654,16 +1797,17 @@ function pruefen(p){
 }
 function aufbauen(mitSitzung){
   let fehler;
-  ({plan, trainings, fehler} = zwischenstand());
+  ({plan:basis, trainings, fehler} = zwischenstand());
   datenFehler = istLokal() ? fehler : null;
   verloren.forEach(merkeTraining);
+  ableiten();
   heute = ortsdatum();
   if (plan) ui.week = clampWeek(weekNow());
   if (!(mitSitzung && fortsetzen())) laden();
 }
 /* ein kaputter Zwischenstand darf den Abgleich nicht verhindern, der ihn heilt */
 try { aufbauen(true); } catch {
-  try { aufbauen(false); } catch { plan = null; trainings = []; laden(); }
+  try { aufbauen(false); } catch { basis = plan = null; trainings = []; laden(); }
 }
 /* mitten in der Anmeldung geschlossen: dort geht es weiter */
 if (ghMoeglich() && !training() && anmeldungOffen()) ghOeffnen();
