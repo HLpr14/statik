@@ -47,7 +47,7 @@ const results = i => eintraege(STEPS[i]);
 function zielVon(s){
   if (!s.ausTest) return s.ziel ?? s.ziel_von ?? null;
   const b = bester(s, T);
-  return b ? startwert(plan, b.sekunden) : null;
+  return b ? startwert(plan, b.sekunden, plan.pfade[s.skill].stufen.find(x => x.name === s.stufe)) : null;
 }
 const offen = s => { const r = eintraege(s); let k = 0; while (k < anzahl(s) && r[k]) k++; return k; };
 /* bedingte Tests, deren leichtere Stufe nicht gereicht hat */
@@ -1644,7 +1644,7 @@ function pruefen(p){
   const gut = tage.every(t => (t.schritte ?? []).every(bekannt)) && zahlen.every(Number.isFinite)
     && Object.values(p.pfade).every(({aktuell, stufen}) => stufen[aktuell]
       && stufen.every(s => typeof s.name === "string" && Number.isFinite(s.aufstieg.sekunden) && Object.hasOwn(POSE, s.figur)
-        && (s.klimmzuege === undefined || Number.isFinite(s.klimmzuege))));
+        && [s.klimmzuege, s.start_hoechstens].every(x => x === undefined || Number.isFinite(x))));
   const b = p.beschreibungen, formOk = b === undefined || b !== null && typeof b === "object" && !Array.isArray(b)
     && Object.values(b).every(v => Array.isArray(v) && v.length && v.every(z => Array.isArray(z) && z.length === 2 && z.every(x => typeof x === "string")));
   const c = p.checklisten, checkOk = c === undefined || c !== null && typeof c === "object" && !Array.isArray(c)

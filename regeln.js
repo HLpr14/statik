@@ -7,9 +7,10 @@ export const plusTage = (datum, n) => new Date(Date.parse(datum) + n * TAG).toIS
 export const tageZwischen = (a, b) => (Date.parse(b) - Date.parse(a)) / TAG;
 export const wochentag = datum => (new Date(Date.parse(datum)).getUTCDay() + 6) % 7;
 
-export function startwert(plan, sekunden) {
+// Eine Stufe darf mit start_hoechstens ihren eigenen Deckel haben.
+export function startwert(plan, sekunden, stufe) {
   const { anteil_der_testzeit, hoechstens } = plan.regeln.startwert;
-  return Math.max(1, Math.min(hoechstens, Math.round(anteil_der_testzeit * sekunden)));
+  return Math.max(1, Math.min(stufe?.start_hoechstens ?? hoechstens, Math.round(anteil_der_testzeit * sekunden)));
 }
 
 const haltenSchritte = tag => (tag.schritte ?? []).filter(s => s.art === "halten");
@@ -58,7 +59,7 @@ export function skillStand(plan, trainings, skill, vor) {
         wert = zeiten.length ? Math.max(...zeiten) : null;
       }
       if (wert === null) break;
-      getestet[x.name] = Math.min(startwert(plan, wert), x.aufstieg.sekunden);
+      getestet[x.name] = Math.min(startwert(plan, wert, x), x.aufstieg.sekunden);
       const reicht = wert >= halbeZeit(plan, x.aufstieg.sekunden);
       // Die erste Stufe wird auch ohne die halbe Zeit geübt, danach ist aber Schluss.
       if (offen && (!i || reicht)) [hoechste, basis] = [i, wert];
@@ -108,9 +109,9 @@ export function skillStand(plan, trainings, skill, vor) {
       if (schmerz && !(plan.pfade[skill].geklaert >= t.datum)) gesperrt = true;
       nachPause = null;
     }
-    for (const { name } of stufen) {
-      const tests = desSkills.filter(s => s.stufe === name && s.art === "test" && !s.schmerz);
-      if (tests.length) getestet[name] = startwert(plan, Math.max(...tests.map(s => s.sekunden)));
+    for (const x of stufen) {
+      const tests = desSkills.filter(s => s.stufe === x.name && s.art === "test" && !s.schmerz);
+      if (tests.length) getestet[x.name] = startwert(plan, Math.max(...tests.map(s => s.sekunden)), x);
     }
     let eingestuft = false;
     if (einstieg) {
@@ -229,7 +230,7 @@ export function skillStand(plan, trainings, skill, vor) {
       const beste = Math.max(...versuche.map(s => s.sekunden));
       if (beste >= stufe.wechseltest.ab) {
         const von = stufe.name;
-        stelle(nr + 1, Math.min(startwert(plan, beste), stufen[nr + 1].aufstieg.sekunden));
+        stelle(nr + 1, Math.min(startwert(plan, beste, stufen[nr + 1]), stufen[nr + 1].aufstieg.sekunden));
         aufgestiegen = von;
       } else {
         ziel = stufe.wechseltest.sonst;

@@ -67,6 +67,9 @@ test("Startwert mit Deckel", () => {
   assert.equal(startwert(plan, 10), 6);
   assert.equal(startwert(plan, 60), 12);
   assert.equal(startwert(plan, 0), 1);
+  assert.equal(startwert(plan, 42, { start_hoechstens: 25 }), 25);
+  assert.equal(startwert(plan, 30, { start_hoechstens: 25 }), 18);
+  assert.equal(startwert(plan, 42, {}), 12);
 });
 
 test("Test zählt als erster Satz: +1", () => {
