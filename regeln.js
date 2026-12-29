@@ -425,12 +425,18 @@ export function tagesplan(plan, trainings, datum, heute) {
     return { s, stand, test, eintrag };
   });
 
+  // Die Dehnübungen eines Skills wachsen mit seiner Stufe.
+  const dehnen = skill => {
+    const stand = halten.find(h => h.s.skill === skill)?.stand;
+    if (!stand || stand.pausiertBis) return [];
+    return plan.aufwaermen[skill]?.[stand.leichter ? 0 : Math.ceil(stand.nr / stand.von * 3) - 1] ?? [];
+  };
   // Übungen, die mit dem Namen eines Halten-Schritts beginnen, folgen dessen Stufe und Pause.
-  const angepasst = schritt => schritt.art !== "aufwaermen" ? schritt : { ...schritt, uebungen: schritt.uebungen.flatMap(u => {
+  const angepasst = schritt => schritt.art !== "aufwaermen" ? schritt : { ...schritt, uebungen: [...new Set([...schritt.uebungen.flatMap(u => {
     const h = halten.find(h => u.startsWith(h.s.name));
     if (h?.stand.pausiertBis) return [];
     return [h?.stand.leichter ? haltenSchritt(plan, h.s, h.stand).name + "," + u.slice(h.s.name.length) : u];
-  }) };
+  }), ...(schritt.skills ?? []).flatMap(dehnen)])] };
 
   // Eigene Testliste: ersetzt die Halten-Schritte, aber nur, wenn sie die aktuelle Stufe auch misst.
   const liste = halten.find(h => h.eintrag?.schritte && uebungenVon(h.eintrag).some(u => u.stufe === h.stand.stufe));

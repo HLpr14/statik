@@ -74,7 +74,7 @@ let ghStand = null, gh = null, ghUhr = 0, ghLauf = 0;
 const ghMoeglich = () => verfuegbar() && !hatSchluessel();
 /* was sich nicht speichern ließ, je Tag */
 const verloren = new Map();
-const fresh = () => ({started:false, step:0, set:0, ticks:STEPS.map(s => (s.uebungen || []).map(() => false)), phase:"ready", count:5, t0:0, secs:0, clean:true, raw:0, rest:0, restEnd:0, manual:null, aborted:null, finished:false});
+const fresh = () => ({started:false, step:0, set:0, ticks:STEPS.map(s => (s.uebungen || []).map(() => false)), phase:"ready", count:5, t0:0, secs:0, clean:true, raw:0, rest:0, restEnd:0, manual:null, aborted:null, finished:false, ton:false});
 const stop = () => { cancelAnimationFrame(raf); clearInterval(iv); };
 const done = () => S.step >= STEPS.length;
 /* im Training führt nichts weg: keine Leiste, kein Streak */
@@ -96,7 +96,18 @@ function vergiss(datum){
 }
 const wach = () => navigator.wakeLock?.request("screen").then(x => { lock = x; if (!training()) x.release(); }).catch(() => {});
 const schlaf = () => { lock?.release().catch(() => {}); lock = null; };
+/* ambient läuft neben der Musik her, schweigt dafür bei „Lautlos“ */
+let audio = null;
+const tonBereit = () => { try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; audio ??= new AudioContext(); audio.resume().catch(() => {}); } catch {} };
+function ton(){
+  if (audio?.state !== "running") return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.frequency.value = 880; g.gain.setValueAtTime(.5, t); g.gain.exponentialRampToValueAtTime(.001, t + .8);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .8);
+}
 function start(){
+  /* iOS erlaubt Ton nur aus dem Tippen heraus */
+  tonBereit(); S.ton = false;
   stop(); S.phase = "countdown"; S.count = 5; render();
   const end = performance.now() + 5000;
   iv = setInterval(() => {
@@ -427,6 +438,11 @@ function frischeListe(){
     if (!training() && !sheetEl && !ui.setup) render();
   });
 }
+/* Streak für den Platz: der erste Tag zählt mit */
+const platzTage = seit => Math.max(1, tageZwischen(seit, heute) + 1);
+const platzStreak = seit => seit && h("span", {class:"pstreak"}, h("s:svg", {viewBox:"0 0 24 24", "aria-hidden":"true"}, h("s:path", {d:FLAME})),
+  platzTage(seit) + (platzTage(seit) === 1 ? "\u00a0Tag" : "\u00a0Tage"));
+const seitText = seit => seit ? ", seit " + platzTage(seit) + (platzTage(seit) === 1 ? " Tag" : " Tagen") : "";
 /* Fenster auf Heute: der erste Skill von heute, in dem du einen Platz hast, an freien Tagen vom letzten Training */
 function rankCard(){
   if (training() || !istMitglied()) return [];
@@ -437,10 +453,10 @@ function rankCard(){
     const ich = liste[i], ab = Math.max(0, Math.min(i - 1, liste.length - 3)), drei = liste.slice(ab, ab + 3);
     const reihen = liste.length === 1 ? [P("sec", "Noch niemand sonst.")] : drei.map(e => h("span", {class:"line3" + (e.ich ? " me" : "")},
       h("span", {class:"p"}, e.platz + "."), h("span", {class:"n"}, e.name), h("span", {class:"t"}, e.stufe + " " + e.sekunden + "\u00a0s")));
-    const vorlesen = "Bestenliste " + skill + ", dein Platz " + ich.platz + ". " + (liste.length === 1 ? "Noch niemand sonst."
-      : drei.map(e => "Platz " + e.platz + ": " + e.name + ", " + e.stufe + ", " + e.sekunden + " Sekunden.").join(" "));
+    const vorlesen = "Bestenliste " + skill + ", dein Platz " + ich.platz + seitText(ich.seit) + ". " + (liste.length === 1 ? "Noch niemand sonst."
+      : drei.map(e => "Platz " + e.platz + ": " + e.name + ", " + e.stufe + ", " + e.sekunden + " Sekunden" + seitText(e.seit) + ".").join(" "));
     const b = btn("rank glass", null, () => { ui.listeSkill = skill; openSheet("liste", "rank"); }, {"data-key":"rank", "aria-label":vorlesen});
-    b.append(h("span", {class:"mine"}, h("span", {class:"num" + (ich.platz > 9 ? " wide" : "")}, ich.platz + "."), h("span", {}, skill)), h("span", {class:"others"}, ...reihen));
+    b.append(h("span", {class:"mine"}, h("span", {class:"num" + (ich.platz > 9 ? " wide" : "")}, ich.platz + "."), h("span", {}, skill), platzStreak(ich.seit)), h("span", {class:"others"}, ...reihen));
     return [b];
   }
   return [];
@@ -459,7 +475,7 @@ function listeSheet(){
       pillen.replaceChildren(...namen.map(s => btn("pille glass", s, () => { skill = ui.listeSkill = s; zeigen(); })));
     }
     [...pillen.children].forEach((b,i) => b.setAttribute("aria-pressed", String(namen[i] === skill)));
-    ol.replaceChildren(...liste.map(e => h("li", {class:e.ich ? "me" : null}, h("span", {class:"p num"}, e.platz + "."), h("span", {class:"n"}, e.name), h("span", {class:"t"}, e.stufe + " " + e.sekunden + "\u00a0s"))));
+    ol.replaceChildren(...liste.map(e => h("li", {class:e.ich ? "me" : null}, h("span", {class:"p num"}, e.platz + "."), h("span", {class:"n"}, h("span", {}, e.name), platzStreak(e.seit)), h("span", {class:"t"}, e.stufe + " " + e.sekunden + "\u00a0s"))));
     /* steht die Liste da, stört ein abgelehntes Senden nicht */
     info.textContent = fehler === "offline" ? "Keine Verbindung." : liste.length ? ""
       : fehler === "bremse" ? "Zu viele Anfragen. Warte kurz." : fehler ? "Das hat nicht geklappt." : laedt ? "Lade …" : "Noch niemand.";
@@ -511,7 +527,7 @@ function mitmachenSheet(){
     });
   }, {disabled:""});
   for (const f of [code, nick]) f.addEventListener("input", pruefe);
-  const blatt = sheet("Mitmachen", [h("h3", {}, "Mitmachen"), P("sec", "Alle sehen dann deinen Spitznamen, deine Stufe und deine beste Zeit. Sonst nichts."), code, nick,
+  const blatt = sheet("Mitmachen", [h("h3", {}, "Mitmachen"), P("sec", "Alle sehen dann deinen Spitznamen, deine Stufe, deine beste Zeit und seit wann du auf deinem Platz stehst. Sonst nichts."), code, nick,
     P("sec klein", "Nimm nicht deinen echten Namen. Unter 16 frag vorher deine Eltern."), P("sec klein", "Den Code hast du von dem, der dir Statik gezeigt hat."), meldung, ok],
     () => { ui.sheet = null; render(); });
   return blatt;
@@ -519,7 +535,7 @@ function mitmachenSheet(){
 /* genau einmal, gemerkt sobald die Frage da steht */
 function frageSheet(){
   BL.gefragtMerken();
-  return sheet("Bestenliste", [h("h3", {}, "Willst du in die Bestenliste?"), P("sec", "Alle sehen dann deinen Spitznamen, deine Stufe und deine beste Zeit. Sonst nichts."),
+  return sheet("Bestenliste", [h("h3", {}, "Willst du in die Bestenliste?"), P("sec", "Alle sehen dann deinen Spitznamen, deine Stufe, deine beste Zeit und seit wann du auf deinem Platz stehst. Sonst nichts."),
     btn("main", "Mitmachen", () => { ui.sheet = "mitmachen"; render(); }), btn("quietbtn", "Nein danke", () => sheetEl.close())],
     () => { ui.sheet = null; render(); });
 }
@@ -884,6 +900,7 @@ function holdScreen(){
   const surface = h("div", {class:"surface"}), tint = h("div", {class:"tint"}), gloss = h("div", {class:"gloss"}), giant = h("span", {class:"giant num"}), real = h("p", {}, "Echtzeit"), netNum = h("span", {class:"num"}), net = h("p", {class:"net"}, netNum, "ohne Rauskommen"), hint = h("p", {class:"hint"});
   /* Test: keine Ziellinie, Höhe nach Skala, Gelb erst über dem anderen Versuch */
   const test = testStep(s), ziel = test ? null : zielVon(s), r = results(S.step);
+  const fertig = ziel ? ziel + EXIT() : Infinity, puffer = "du hast " + EXIT() + " s Puffer";
   const n = test ? r.findIndex((x,k) => x && k !== S.set) : -1;
   const lastV = test ? r[n]?.sekunden : s.letzte?.[S.set], scale = test ? s.skala : ziel;
   const pct = t => Math.min(100, t / scale * 78), from = test && n < 0 ? 100 : pct(lastV ?? ziel); /* Gelb erst ab dem letzten Mal */
@@ -899,10 +916,13 @@ function holdScreen(){
     giant.textContent = Math.floor(t);
     netNum.textContent = Math.max(0, Math.floor(t - EXIT())) + " s";
     surface.style.height = tint.style.height = gloss.style.height = "calc(" + pct(fill) + "% + 32px)";
-    if (holding) hint.textContent = !test && t >= ziel ? "Ziel erreicht. Komm raus, dann tippen." : "Komm erst raus, dann tippen.";
+    if (holding) {
+      if (t >= fertig && !S.ton) { S.ton = true; ton(); say("Ziel geschafft"); }
+      hint.textContent = t >= fertig ? "Ziel geschafft. Komm ganz in Ruhe raus, " + puffer + ". Dann tippen." : "Komm erst raus, dann tippen.";
+    }
   };
   if (counting) {
-    giant.textContent = S.count; giant.classList.add("dim"); real.style.visibility = net.style.visibility = "hidden"; hint.textContent = "Gleich geht's los. Tippen bricht ab.";
+    giant.textContent = S.count; giant.classList.add("dim"); real.style.visibility = net.style.visibility = "hidden"; hint.textContent = ziel ? "Halte bis zum Ton. Danach ganz in Ruhe raus, " + puffer + ". Tippen bricht ab." : "Gleich geht's los. Tippen bricht ab.";
     ui.count = n => giant.textContent = n;
   } else {
     if (holding) paint(elapsed()); else paint(S.raw, S.secs);
@@ -1152,7 +1172,7 @@ function tile(s,i){
     t.append(row);
   }
   if (test) t.append(h("p", {class:"faint", style:"color:var(--sec)"}, s.hinweis));
-  else t.append(s.hinweis ? h("p", {class:"faint", style:"color:var(--sec)"}, s.hinweis) : "", h("p", {class:"faint"}, (s.letzte?.some(v => v != null) ? "Grau ist letztes Mal. " : "") + "Zeile antippen, um Sekunden einzutragen."));
+  else t.append(s.hinweis ? h("p", {class:"faint", style:"color:var(--sec)"}, s.hinweis) : "", h("p", {class:"faint"}, (s.letzte?.some(v => v != null) ? "Grau ist letztes Mal. " : "") + "Zeile antippen, um Sekunden einzutragen. Für den Ton am Ziel das Handy laut stellen."));
   let go;
   if (S.phase === "rest") {
     const rest = h("span", {class:"num"}, String(S.rest)); ui.rest = x => rest.textContent = x;

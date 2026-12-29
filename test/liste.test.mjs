@@ -179,6 +179,20 @@ test("aussteigen bei vollem Speicher, Kaputtes gilt als leer, gefragt", async ()
   assert.equal(L.moeglich(), false);
 });
 
+test("seit: nur echte Daten zu vorhandenen Werten, ohne seit wie bisher", async () => {
+  const werte = { [FL]: [0, 9], Planche: [0, 5], Handstand: [0, 7] };
+  antworten["/liste"] = () => [200, { eintraege: [
+    { name: "Neu", werte, seit: { [FL]: "2026-12-25", Planche: "2026-02-30", Handstand: 5, "L-Sit": "2026-12-25" } },
+    { name: "Alt", werte: { [FL]: [0, 3] } },
+    { name: "Kaputt", werte: { [FL]: [0, 2] }, seit: "2026-12-25" },
+  ] }];
+  await L.auffrischen([], { holen: true });
+  assert.deepEqual(L.eintraege().map(e => e.seit), [{ [FL]: "2026-12-25" }, {}, {}]);
+  assert.deepEqual(L.rangliste(FL).map(x => x.seit), ["2026-12-25", null, null]);
+  lager.set("statik.liste.stand", JSON.stringify([{ name: "Gemerkt", werte }]));
+  assert.equal(L.rangliste(FL)[0].seit, null);
+});
+
 const EIGEN = { eintraege: [{ name: "Test", werte: { [FL]: [0, 9] } }] };
 
 test("Ausstieg während auffrischen: der eigene Eintrag kommt nicht zurück", async () => {

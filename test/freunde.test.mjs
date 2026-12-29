@@ -40,14 +40,19 @@ test("alle Splits und Skills: 56 Tage ohne Fehler", () => {
   }
 });
 
+const warm = (plan, datum, trainings = []) => tagesplan(plan, trainings, datum, datum).schritte[0].uebungen;
+
 test("Tag mit allen Skills: Reihenfolge und Aufwärmen ohne Doppelte", () => {
   const e = { ...einrichtung("ul", SKILLS), belegung: Object.fromEntries(SKILLS.map(s => [s, [0]])) };
   const [mo, di, mi] = bauePlan(e).tage;
   assert.equal(mo.skill, "Handstand, Planche, Front Lever");
   assert.deepEqual(mo.schritte.map(s => s.name), ["Aufwärmen", "Frogstand", "Planche Lean", "Tuck Front Lever"]);
-  const u = mo.schritte[0].uebungen;
+  assert.deepEqual(mo.schritte[0].skills, SKILLS);
+  const u = warm(bauePlan(e), "2026-12-28");
   assert.equal(new Set(u).size, u.length);
-  assert.equal(u.length, 6);
+  assert.equal(u.length, 8);
+  assert.doesNotMatch(Object.values(inhalt.AUFWAERMEN).flat(Infinity).join(), /stütz|klimmz|dips|push/i);
+  for (const skill of ALLE) assert.ok(inhalt.AUFWAERMEN[skill].length === 3 && inhalt.AUFWAERMEN[skill].every(x => x.length), skill);
   assert.deepEqual(di, { tag: "Di", ruhetag: true, danach: "Lower" });
   assert.deepEqual(mi, { tag: "Mi", ruhetag: true });
 });
@@ -227,4 +232,30 @@ test("geschafft: oberste Stufe mit Zielzeit, bleibt nach Schmerz, „zurück“ 
   assert.match(ausblick(stand(fertig)), /^Ziel erreicht/);
   assert.equal(stand([...fertig, tr("2027-01-11", 5, { schmerz: true }), tr("2027-01-18", 10)]).geschafft, true);
   assert.equal(stand([...fertig, { datum: "2027-01-11", saetze: [], stufen: { Handstand: "Frogstand" } }]).geschafft, false);
+});
+
+test("Aufwärmen folgt der Stufe, nach Schmerzen die leichteste", () => {
+  const { alle, "Front Lever": [leicht, mittel, weit] } = inhalt.AUFWAERMEN;
+  const e = { ...einrichtung("ul", ["Front Lever"]), belegung: { "Front Lever": [0] } };
+  const plan = bauePlan(e), { stufen } = plan.pfade["Front Lever"];
+  for (const [aktuell, erwartet] of [[0, leicht], [2, mittel], [stufen.length - 1, weit]]) {
+    plan.pfade = { ...inhalt.PFADE, "Front Lever": { ...inhalt.PFADE["Front Lever"], aktuell } };
+    assert.deepEqual(warm(plan, "2027-01-04"), [...alle, ...erwartet], "Stufe " + aktuell);
+  }
+  const weh = { datum: "2027-01-04", art: "training", ende: "abgebrochen", saetze: [
+    { uebung: stufen.at(-1).uebung, skill: "Front Lever", stufe: stufen.at(-1).name, art: "satz", nr: 1, ziel: 5, sekunden: 2, sauber: true, schmerz: true }] };
+  assert.equal(skillStand(plan, [weh], "Front Lever", "2027-01-11").leichter, true);
+  assert.deepEqual(warm(plan, "2027-01-11", [weh]), [...alle, ...leicht]);
+});
+
+test("mitAuswahl: neuer Skill bringt sein Aufwärmen mit, abgewählt ist es wieder weg", () => {
+  const dazu = inhalt.AUFWAERMEN["Back Lever"][0];
+  const mit = mitAuswahl(eigenerPlan(), [wahl(["Handstand", "Back Lever"])]);
+  const u = warm(mit, "2027-02-02");
+  assert.ok(u.includes("Armkreisen") && dazu.every(x => u.includes(x)), u.join());
+  const ohne = mitAuswahl(eigenerPlan(), [wahl(["Handstand", "Back Lever"]), wahl(["Handstand", "Front Lever"], "2027-02-08")]);
+  const danach = ohne.tage.flatMap(t => t.schritte ?? []).filter(s => s.art === "aufwaermen");
+  assert.ok(danach.every(s => !s.skills?.includes("Back Lever")));
+  assert.ok(warm(ohne, "2027-02-09").includes("Armkreisen"));
+  assert.ok(!warm(ohne, "2027-02-09").includes(dazu[1]));
 });

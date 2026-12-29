@@ -91,9 +91,13 @@ export function mitglied() {
   return m && { name: m.name };
 }
 
+const istDatum = d => typeof d === "string" && /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d))
+  && new Date(d).toISOString().startsWith(d);
 const pruefeEintraege = roh => liste(roh).slice(0, HOECHSTENS).flatMap(e => {
   const werte = istObjekt(e) && istName(e.name) ? pruefeWerte(e.werte) : null;
-  return werte && Object.keys(werte).length ? [{ name: e.name, werte }] : [];
+  if (!werte || !Object.keys(werte).length) return [];
+  const seit = Object.fromEntries(Object.keys(werte).filter(s => istDatum(e.seit?.[s])).map(s => [s, e.seit[s]]));
+  return [{ name: e.name, werte, seit }];
 });
 export const eintraege = () => pruefeEintraege(lesen(STAND));
 
@@ -107,7 +111,7 @@ export function rangliste(skill) {
     const [stufe, sekunden] = e.werte[skill];
     if (stufe + "/" + sekunden !== davor) platz = i + 1;
     davor = stufe + "/" + sekunden;
-    return { platz, name: e.name, stufe: PFADE[skill].stufen[stufe].name, sekunden, ich: e.name === ich };
+    return { platz, name: e.name, stufe: PFADE[skill].stufen[stufe].name, sekunden, ich: e.name === ich, seit: e.seit[skill] ?? null };
   });
 }
 

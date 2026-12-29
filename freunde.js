@@ -78,10 +78,9 @@ function woche({ tage, belegung }) {
       minute += DAUER[skill];
       return schritt;
     });
-    const uebungen = [...new Set([...AUFWAERMEN.alle, ...SKILLS.filter(s => skills.includes(s)).flatMap(s => AUFWAERMEN[s])])];
     return {
       tag, skill: skills.join(", "), minuten: minute, ...danach,
-      schritte: [{ art: "aufwaermen", name: "Aufwärmen", ab_minute: 0, uebungen }, ...halten],
+      schritte: [{ art: "aufwaermen", name: "Aufwärmen", ab_minute: 0, uebungen: [...AUFWAERMEN.alle], skills: SKILLS.filter(s => skills.includes(s)) }, ...halten],
     };
   });
 }
@@ -102,6 +101,7 @@ export function bauePlan(einrichtung) {
     hinweise: HINWEISE,
     leichter: LEICHTER,
     beschreibungen: BESCHREIBUNGEN,
+    aufwaermen: AUFWAERMEN,
   });
 }
 
@@ -176,7 +176,7 @@ function umbauen(tag, skills, dazu) {
   const namen = weg.filter(s => s.art === "halten").map(s => s.name);
   const schritte = alt.filter(s => !weg.includes(s)).map(s => {
     if (s.art !== "aufwaermen") return s;
-    const neu = { ...s, uebungen: s.uebungen.filter(u => !namen.some(n => u.startsWith(n))) };
+    const neu = { ...s, uebungen: s.uebungen.filter(u => !namen.some(n => u.startsWith(n))), ...(s.skills && { skills: s.skills.filter(x => skills.includes(x)) }) };
     dauer.set(neu, dauer.get(s));
     return neu;
   });
@@ -187,7 +187,7 @@ function umbauen(tag, skills, dazu) {
       schritte.unshift(warm);
       dauer.set(warm, WARM_MINUTEN);
     }
-    warm.uebungen = [...new Set([...warm.uebungen, ...dazu.flatMap(s => AUFWAERMEN[s])])];
+    warm.skills = [...(warm.skills ?? []), ...dazu];
     const ersetzt = alt.findIndex(s => s.art === "halten" && weg.includes(s));
     let i = ersetzt >= 0 ? alt.slice(0, ersetzt).filter(s => !weg.includes(s)).length
       : (schritte.findLastIndex(s => s.art === "halten") + 1 || schritte.indexOf(warm) + 1);
@@ -257,5 +257,6 @@ export function mitAuswahl(plan, trainings) {
     hinweise: { ...HINWEISE, ...plan.hinweise },
     leichter: { ...LEICHTER, ...plan.leichter },
     beschreibungen: { ...BESCHREIBUNGEN, ...plan.beschreibungen },
+    aufwaermen: { ...AUFWAERMEN, ...plan.aufwaermen },
   });
 }

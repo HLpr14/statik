@@ -5,7 +5,7 @@ Haltezeiten-Tracker für Front Lever, Planche und Handstand. Läuft als Web-App 
 - Adresse: https://hlpr14.github.io/statik/ (GitHub Pages, Branch `main`, Wurzelordner)
 - Trainingsplan und Trainingsdaten liegen nicht hier, sondern in einem privaten Repo. Die App liest und schreibt dort direkt über die GitHub-API.
 - Ohne Schlüssel liegt alles auf dem Gerät. „Mit GitHub sichern“ (`github.js`) legt zusätzlich ein privates Repo `statik-trainings` im eigenen Konto an. Sichtbar erst, wenn `SERVER` und `APP` dort eingetragen sind.
-- Die Bestenliste (`liste.js`) läuft über denselben Server: nur mit Code, nur Spitzname, Stufe und beste gefilmte Zeit. Austreten löscht den Eintrag. Sichtbar erst, wenn `SERVER` eingetragen ist.
+- Die Bestenliste (`liste.js`) läuft über denselben Server: nur mit Code, nur Spitzname, Stufe, beste gefilmte Zeit und seit wann jemand auf seinem Platz steht (rechnet der Server). Austreten löscht den Eintrag. Sichtbar erst, wenn `SERVER` eingetragen ist.
 - Der Zugangsschlüssel liegt nur im Speicher des Geräts.
 - Ohne Schlüssel läuft die App ganz auf dem Gerät: Plan aus der Einrichtung, Trainings im Speicher des Browsers, Sicherung als Datei.
 

@@ -669,15 +669,34 @@ export const BESCHREIBUNGEN = {
   ],
 };
 
+/* Nur Dehnen und Mobilisieren, keine Kraftübungen. Statisch höchstens 30 s, ab 60 s kostet es Kraft im Satz danach.
+   Je Skill drei Stufen von leicht nach weit. */
+const SCHULTERZUG = "Schultern im Stehen 10× hoch- und tiefziehen";
+const SEITE = "Seitlich strecken, Arm über den Kopf, 15 s pro Seite";
+const KATZE = "Katzenbuckel und Hohlkreuz im Wechsel, 8×";
+const UNTERARME = "Unterarme dehnen: Handflächen am Boden, Finger zu den Knien, 15 s";
+const KNIESTAND = "Im Kniestand die Arme weit nach vorn legen, Brust sinken lassen, 20 s";
+const PENDEL = "Beinpendel, 10× vor und zurück pro Bein";
+const VORBEUGE = "Im Sitzen mit gestreckten Beinen nach vorn beugen, 20 s";
+const HAENDE = "Hände hinter dem Rücken verschränken und sanft anheben, 20 s";
+const GRAETSCHE = "Im Sitzen die Beine grätschen und nach vorn beugen, 20 s";
+const PENDEL_SEITE = "Beinpendel, 10× zur Seite pro Bein";
+const HANDTUCH = "Handtuch mit gestreckten Armen 8× über den Kopf nach hinten führen";
+const BECKEN = "Im Sitzen die Hände hinter dir ablegen und das Becken nach vorn schieben, 20 s";
+const HANDRUECKEN = "Handrücken auf den Boden legen und sanft belasten, 15 s";
+const AUFDREHEN = "Im Vierfüßlerstand einen Arm zur Decke aufdrehen, 8× pro Seite";
+const WAND = "Hände hoch an die Wand, Brust zur Wand sinken lassen, 20 s";
+const BEINE_STRECKEN = "Im Stehen nach vorn beugen und die Beine 10× abwechselnd strecken";
+
 export const AUFWAERMEN = {
-  "alle": ["2 Min. locker bewegen", "Armkreisen, 10× vor und 10× zurück", "Handgelenke 10× kreisen pro Richtung, dann im Vierfüßlerstand 10× vor- und zurücklehnen"],
-  "Front Lever": ["Scapula-Klimmzüge 2 × 6"],
-  "Planche": ["Scapula-Liegestütze 1 × 10", "Lockere Liegestütze 1 × 8"],
-  "Handstand": ["Scapula-Liegestütze 1 × 10", "Lockere Liegestütze 1 × 8"],
-  "L-Sit": ["Im Sitzen Beine gestreckt abheben 2 × 8", "Stütz mit gestreckten Armen, Schultern nach unten 2 × 10 s"],
-  "Ellenbogenhebel": ["Handgelenke in alle vier Richtungen dehnen, je 15 s", "Lockere Liegestütze 1 × 8"],
-  "Back Lever": ["Scapula-Klimmzüge 2 × 6", "Schultern hinter dem Rücken dehnen 2 × 20 s"],
-  "Human Flag": ["Scapula-Klimmzüge 2 × 6", "Seitstütz 1 × 20 s pro Seite", "Lockere Liegestütze 1 × 8"],
+  "alle": ["2 Min. locker bewegen", "Armkreisen, 10× vor und 10× zurück", "Handgelenke 10× kreisen pro Richtung, dann im Vierfüßlerstand 10× sanft vor- und zurücklehnen"],
+  "Front Lever": [[SCHULTERZUG, SEITE], [PENDEL, KNIESTAND], [HANDTUCH, KNIESTAND, GRAETSCHE]],
+  "Planche": [[KATZE, UNTERARME], [HANDTUCH, UNTERARME], [HANDTUCH, UNTERARME, GRAETSCHE]],
+  "Handstand": [[KATZE, KNIESTAND], [KATZE, WAND], [HANDTUCH, WAND, UNTERARME]],
+  "L-Sit": [[PENDEL, VORBEUGE], [BEINE_STRECKEN, VORBEUGE], [BEINE_STRECKEN, VORBEUGE, GRAETSCHE]],
+  "Ellenbogenhebel": [[KATZE, UNTERARME], [PENDEL_SEITE, UNTERARME], [PENDEL_SEITE, UNTERARME, HANDRUECKEN]],
+  "Back Lever": [[SCHULTERZUG, HAENDE], [HANDTUCH, HAENDE], [HANDTUCH, BECKEN, GRAETSCHE]],
+  "Human Flag": [[SCHULTERZUG, SEITE], [AUFDREHEN, SEITE], [AUFDREHEN, SEITE, GRAETSCHE]],
 };
 
 /* Übersicht nach einem Update: jedes Update mit neuen Funktionen bekommt hinten einen Eintrag (nr + 1), reine Fehlerbehebungen keinen. */
@@ -689,5 +708,10 @@ export const NEUES = [
   {nr:2, punkte:[
     ["Vier neue Skills", "L-Sit, Ellenbogenhebel, Back Lever und Human Flag."],
     ["Skills auswählen", "Unter Pfade tippst du auf „Skills“: höchstens zwei schwere und ein leichter. Ein Platz wird frei, wenn du ein Ziel erreichst oder mit einem Skill aufhörst."]
+  ]},
+  {nr:3, punkte:[
+    ["Ton am Ziel", "Er kommt, sobald du dein Ziel und 3 Sekunden Puffer geschafft hast. Dann kannst du ganz in Ruhe rauskommen. Stell dafür dein Handy laut."],
+    ["Aufwärmen, das mitwächst", "Nur noch Dehnen und Mobilisieren, passend zu deiner Stufe."],
+    ["Streak für deinen Platz", "In der Bestenliste siehst du jetzt, wie viele Tage du und deine Freunde schon auf eurem Platz steht."]
   ]}
 ];

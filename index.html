@@ -253,7 +253,7 @@ button.pille.gesund{color:var(--accent)}
 .rank .mine{flex:none;min-width:80px;text-align:center}
 .rank .mine .num{display:block;font-size:76px;line-height:1}
 .rank .mine .num.wide{font-size:58px;line-height:76px}
-.rank .mine span:last-child{display:block;font-size:13px;color:var(--sec);white-space:nowrap}
+.rank .mine .num+span{display:block;font-size:13px;color:var(--sec);white-space:nowrap}
 .rank .others{flex:1;min-width:0;display:flex;flex-direction:column}
 .line3{display:flex;gap:6px;align-items:baseline;min-height:30px;line-height:30px;font-size:14px;color:var(--sec);white-space:nowrap}
 .line3 .p{width:22px;flex:none;font-variant-numeric:tabular-nums}
@@ -269,7 +269,11 @@ button.pille.gesund{color:var(--accent)}
 .board li{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:16px;color:var(--sec)}
 .board li.me{background:rgba(255,255,255,.14)}
 .board .p{width:28px;flex:none}
-.board .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board .n{flex:1;min-width:0;padding:4px 0}
+.board .n>span:first-child{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pstreak{display:flex;align-items:center;gap:3px;font-size:12px;line-height:16px;font-weight:400;color:var(--sec);white-space:nowrap}
+.rank .mine .pstreak{justify-content:center}
+.pstreak svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .board .t{flex:none;font-size:15px}
 @media (max-height:700px){.rank{margin-top:10px;padding:12px}}
 /* Skills wählen */

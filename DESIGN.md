@@ -15,7 +15,7 @@ Wer sich nicht überbietet, bekommt einen weißen Balken. In der unteren Leiste 
 ## Bildschirme
 
 - **Heute:** Zeitachse des Tages mit Figuren auf einer eigenen Glaskarte. Gestartet wird mit dem runden Play-Knopf auf der Karte, oben neben „Aufwärmen“. „Bin krank“ steht oben neben der Streak und heißt danach „Bin gesund“. Nach Fieber zeigt die Seite nur, ab wann es weitergeht.
-- **Bestenliste:** Wer mitmacht, sieht unter der Zeitachse sein Fenster mit Platz und zwei Nachbarn. Die ganze Liste öffnet sich als hohes Blatt, auch über Pfade. Gefragt wird genau einmal. Weder Gelb noch Rot.
+- **Bestenliste:** Wer mitmacht, sieht unter der Zeitachse sein Fenster mit Platz und zwei Nachbarn. Die ganze Liste öffnet sich als hohes Blatt, auch über Pfade. Unter jedem Namen steht klein mit Flamme, seit wie vielen Tagen die Person den Platz hält, im Fenster nur beim eigenen. Gefragt wird genau einmal. Weder Gelb noch Rot.
 - **Neu in Statik:** nach einem Update einmal auf Heute ein Blatt mit den neuen Funktionen, nie im Training und nie über einem anderen Blatt.
 - **Plan:** die Woche auf einen Blick, Tippen öffnet den Tag als Blatt von unten.
 - **Pfade:** gestapelte Bausteine je Skill, die Figur erscheint erst beim Antippen. Zu sehen ist, was du übst, was in der Vorschau steht und was du geschafft hast (alles weiß). Bis drei Türme stehen sie still, ab vier laufen sie im Kreis, die nächsten schauen am Rand herein. Von einer geschafften Stufe aus geht es von Hand zurück, bestätigt durch einen zweiten Tipp.
@@ -40,4 +40,5 @@ Wer sich nicht überbietet, bekommt einen weißen Balken. In der unteren Leiste 
 
 - Direkt und mit Fakten, kein Lob, keine Mitteilungen. Nach einer Pause, nach Krankheit und beim Aufstieg neutral.
 - Seltene Dinge (krank, Video, Klimmzüge, zurück) sind kleine graue Knöpfe und nur da, wenn sie gebraucht werden.
+- Ein einziger Signalton, bei Ziel + Abzug. Er läuft neben Musik und bleibt bei „Lautlos“ stumm.
 - Bei „Bewegung reduzieren“ kein Zoom und keine Lupe, bei „Transparenz reduzieren“ deckende Flächen.
